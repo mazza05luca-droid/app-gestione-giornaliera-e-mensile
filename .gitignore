@@ -2,3 +2,4 @@ node_modules/
 .wrangler/
 public/app.js
 public/app.js.map
+worker/static.js

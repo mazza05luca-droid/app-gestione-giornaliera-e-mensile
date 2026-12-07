@@ -2,6 +2,22 @@
 // controlla se c'è qualcosa da mandare (08:00, attività con orario, 22:30).
 import { sendPush } from './webpush.js';
 import { romeParts, periodStart } from '../shared/time.js';
+import { FILES, VERSION } from './static.js';
+
+const decoded = {};
+function serveStatic(url) {
+  let path = url.pathname;
+  if (path === '/' || !FILES[path]) path = FILES[path] ? path : (path.includes('.') ? path : '/index.html');
+  const f = FILES[path];
+  if (!f) return new Response('Non trovato', { status: 404 });
+  if (!decoded[path]) decoded[path] = Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0));
+  const noCache = path === '/sw.js' || path === '/index.html';
+  return new Response(decoded[path], { headers: {
+    'Content-Type': f.type,
+    'Cache-Control': noCache ? 'no-cache' : 'public, max-age=0, must-revalidate',
+    ETag: `"${VERSION}"`,
+  } });
+}
 
 const MORNING = '08:00';
 const EVENING = '22:30';
@@ -107,7 +123,10 @@ export function messagesFor(user, when) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+    if (!url.pathname.startsWith('/api/')) {
+      if (request.headers.get('If-None-Match') === `"${VERSION}"`) return new Response(null, { status: 304 });
+      return serveStatic(url);
+    }
     if (request.method !== 'POST') return json({ error: 'method' }, 405);
 
     const uid = await verifyUser(request, env);

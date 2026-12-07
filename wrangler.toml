@@ -1,10 +1,7 @@
 name = "wild"
 main = "worker/index.js"
 compatibility_date = "2025-09-01"
-
-[assets]
-directory = "./public"
-binding = "ASSETS"
+account_id = "7487b9b428554ad74bd8e39fdae8aa3b"
 
 [triggers]
 crons = ["* * * * *"]
@@ -12,6 +9,8 @@ crons = ["* * * * *"]
 [vars]
 FIREBASE_PROJECT_ID = "wild-5c7a4"
 VAPID_PUBLIC_KEY = "BB0M4pi8i0S6XhxV2U1m5UGAdCsnMIpo6q3rMo25HZVEiXUiCQVsHnGTTVLEnEnwS9OCzsb8hRYEN9AIT0bNTkI"
-APP_URL = "https://example.com"
+APP_URL = "https://wild.luca-wild.workers.dev"
 
-# [[kv_namespaces]] viene aggiunto al primo deploy
+[[kv_namespaces]]
+binding = "WILD_KV"
+id = "f0895f9043fd410b885d2d3b7aa6acce"
