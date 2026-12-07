@@ -1,0 +1,17 @@
+name = "wild"
+main = "worker/index.js"
+compatibility_date = "2025-09-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+FIREBASE_PROJECT_ID = "DA_IMPOSTARE"
+VAPID_PUBLIC_KEY = "BB0M4pi8i0S6XhxV2U1m5UGAdCsnMIpo6q3rMo25HZVEiXUiCQVsHnGTTVLEnEnwS9OCzsb8hRYEN9AIT0bNTkI"
+APP_URL = "https://example.com"
+
+# [[kv_namespaces]] viene aggiunto al primo deploy
