@@ -41,6 +41,8 @@ const ICON = {
   oggi: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   bonus: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>',
   diario: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4h12a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4z"/><path d="M8 9h8M8 13h6"/></svg>',
+  note: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>',
+  folder: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   mese: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>',
 };
 
@@ -69,14 +71,16 @@ const params = new URLSearchParams(location.search);
 const S = {
   user: null,
   loaded: {},
-  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null,
+  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [],
 };
 const ui = {
-  tab: ['oggi', 'bonus', 'diario', 'mese'].includes(params.get('tab')) ? params.get('tab') : 'oggi',
+  tab: ['oggi', 'bonus', 'diario', 'mese', 'note'].includes(params.get('tab')) ? params.get('tab') : 'oggi',
   day: romeParts().day,
   diaryDate: today(),
   month: thisMonth(),
   recap: null, // mese del recap aperto
+  folder: null, // cartella delle note aperta
+  note: null, // nota aperta ('new' = nuova, non ancora salvata)
   ask: params.get('ask'),
   sheet: null,
   login: { mode: 'in', err: '' },
@@ -104,6 +108,8 @@ onAuthStateChanged(auth, (user) => {
   listen('goals', (rows) => { S.goals = rows; });
   listen('months', (rows) => { S.months = Object.fromEntries(rows.map((r) => [r.id, r])); });
   listen('weeks', (rows) => { S.weeks = rows; });
+  listen('folders', (rows) => { S.folders = rows; });
+  listen('notes', (rows) => { S.notes = rows; });
   unsub.push(onSnapshot(ref('meta', 'state'), (snap) => {
     S.meta = snap.exists() ? snap.data() : {};
     S.loaded.meta = true;
@@ -114,8 +120,30 @@ onAuthStateChanged(auth, (user) => {
 
 function afterData(name) {
   if (S.loaded.tasks && S.loaded.meta) maybeReset();
+  if (S.loaded.folders && S.loaded.meta) seedFolders();
   if (name === 'tasks' || name === 'diary' || name === 'meta') scheduleSync();
   scheduleRender();
+}
+
+// ---------------------------------------------------------------- cartelle iniziali delle note
+let seeding = false;
+async function seedFolders() {
+  if (seeding || (S.meta && S.meta.notesSeeded)) return;
+  seeding = true;
+  try {
+    await runTransaction(db, async (tx) => {
+      const m = await tx.get(ref('meta', 'state'));
+      if (m.exists() && m.data().notesSeeded) return;
+      if (!S.folders.length) {
+        ['Idee creative', 'Appunti'].forEach((name, i) => tx.set(doc(col('folders')), { name, order: i, createdAt: serverTimestamp() }));
+      }
+      tx.set(ref('meta', 'state'), { notesSeeded: true }, { merge: true });
+    });
+  } catch (e) {
+    console.error('seed', e);
+  } finally {
+    seeding = false;
+  }
 }
 
 // ---------------------------------------------------------------- azzeramento della domenica (15:00)
@@ -218,6 +246,8 @@ function scheduleRender() {
 }
 
 function render() {
+  // Mentre scrivi una nota non ridisegno la pagina (la tastiera resta ferma).
+  if (S.user && ui.tab === 'note' && ui.note && document.activeElement && document.activeElement.id === 'note-text') return;
   // Conserva quello che stai scrivendo se la pagina si aggiorna.
   const a = document.activeElement;
   const keep = a && a.id && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') ? { id: a.id, v: a.value, s: a.selectionStart, e: a.selectionEnd } : null;
@@ -230,9 +260,9 @@ function render() {
     $app.innerHTML = '<p class="loading">WILD</p>';
   } else {
     $tabs.hidden = false;
-    $tabs.innerHTML = [['oggi', 'Oggi'], ['bonus', 'Bonus'], ['diario', 'Diario'], ['mese', 'Mese']].map(([k, l]) =>
+    $tabs.innerHTML = [['oggi', 'Oggi'], ['bonus', 'Bonus'], ['diario', 'Diario'], ['mese', 'Mese'], ['note', 'Note']].map(([k, l]) =>
       `<button data-a="tab" data-v="${k}" class="${ui.tab === k ? 'on' : ''}" ${ui.tab === k ? 'aria-current="page"' : ''}>${ICON[k]}${l}</button>`).join('');
-    const views = { oggi: viewOggi, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese };
+    const views = { oggi: viewOggi, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders };
     $app.innerHTML = views[ui.tab]();
     renderAsk();
   }
@@ -390,6 +420,103 @@ function viewMese() {
   <button class="btn ghost" data-a="recap" data-v="${m}">${isCur ? `Recap di ${monthName(m)} (finora)` : `Recap di ${monthName(m)}`}</button>`;
 }
 
+// ---- Note
+const noteTitle = (text) => (text || '').split('\n').map((l) => l.trim()).find(Boolean) || 'Nuova nota';
+const notePreview = (text) => (text || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(1).join(' ');
+const noteTime = (n) => n.updatedMs || (n.createdAt && n.createdAt.seconds * 1000) || Date.now();
+function noteDate(ms) {
+  const iso = romeParts(new Date(ms)).date;
+  if (iso === today()) return new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+  if (iso === addDays(today(), -1)) return 'Ieri';
+  return `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1].slice(0, 3)}${iso.slice(0, 4) !== today().slice(0, 4) ? ` ${iso.slice(0, 4)}` : ''}`;
+}
+const sortedFolders = () => [...S.folders].sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || (a.createdAt?.seconds || 9e12) - (b.createdAt?.seconds || 9e12));
+
+function viewFolders() {
+  const folders = sortedFolders();
+  return `
+  <header><p class="eyebrow">Le tue idee</p><h1>Note</h1></header>
+  <div class="section" style="gap:8px">
+    ${folders.map((f) => {
+      const n = S.notes.filter((x) => x.folderId === f.id).length;
+      return `<button class="item folder-row" data-a="open-folder" data-id="${f.id}">
+        <span class="folder-ic">${ICON.folder}</span>
+        <span class="title" style="flex:1;text-align:left">${esc(f.name)}</span>
+        <span class="side" style="font-size:14px">${n}</span><span class="side">${ICON.right}</span></button>`;
+    }).join('')}
+    ${folders.length ? '' : '<p class="empty">Nessuna cartella.</p>'}
+  </div>
+  <button class="add" data-a="new-folder">+ Nuova cartella</button>`;
+}
+
+function viewFolder() {
+  const f = S.folders.find((x) => x.id === ui.folder);
+  if (!f) { ui.folder = null; return viewFolders(); }
+  const notes = S.notes.filter((n) => n.folderId === f.id).sort((a, b) => noteTime(b) - noteTime(a));
+  return `
+  <header class="head">
+    <div><button class="btn ghost" data-a="close-folder" style="height:40px;padding:0 14px;font-size:14px">← Note</button>
+    <h1 style="margin-top:14px">${esc(f.name)}</h1></div>
+    <button class="icon-btn" data-a="edit-folder" data-id="${f.id}" aria-label="Rinomina o elimina la cartella">${ICON.gear}</button>
+  </header>
+  <button class="btn" data-a="new-note">+ Nuova nota</button>
+  <div class="section" style="gap:8px">
+    ${notes.length ? notes.map((n) => `<button class="card entry note-row" data-a="open-note" data-id="${n.id}">
+      <p class="title" style="font-weight:600">${esc(noteTitle(n.text))}</p>
+      <p class="note-sub"><span>${esc(noteDate(noteTime(n)))}</span> ${esc(notePreview(n.text).slice(0, 90)) || '<span style="opacity:.7">Nessun altro testo</span>'}</p>
+    </button>`).join('') : '<p class="empty">Ancora nessuna nota in questa cartella.</p>'}
+  </div>`;
+}
+
+function viewNote() {
+  const n = ui.note === 'new' ? null : S.notes.find((x) => x.id === ui.note);
+  if (ui.note !== 'new' && !n) { ui.note = null; return viewFolder(); }
+  const f = S.folders.find((x) => x.id === ui.folder);
+  return `
+  <header class="head">
+    <button class="btn ghost" data-a="close-note" style="height:40px;padding:0 14px;font-size:14px">← ${esc(f ? f.name : 'Note')}</button>
+    ${n ? '<button class="btn danger" data-a="delete-note" style="height:40px;padding:0 14px;font-size:14px">Elimina</button>' : ''}
+  </header>
+  ${n ? `<p class="hint">Modificata: ${esc(noteDate(noteTime(n)))}</p>` : ''}
+  <label class="sr" for="note-text">Testo della nota</label>
+  <textarea class="field note-text" id="note-text" data-a="note-text" placeholder="Scrivi qui… La prima riga diventa il titolo.">${esc(n ? n.text : '')}</textarea>`;
+}
+
+// Salvataggio automatico della nota mentre scrivi.
+let noteTimer = null;
+let noteCreating = null;
+async function saveNote(text) {
+  clearTimeout(noteTimer);
+  if (!S.user || !ui.note || !ui.folder) return;
+  if (ui.note === 'new') {
+    if (!text.trim()) return;
+    if (noteCreating) { await noteCreating; return saveNote(text); }
+    const r = doc(col('notes'));
+    ui.note = r.id;
+    noteCreating = setDoc(r, { folderId: ui.folder, text, updatedMs: Date.now(), createdAt: serverTimestamp() });
+    try { await noteCreating; } finally { noteCreating = null; }
+    return;
+  }
+  const n = S.notes.find((x) => x.id === ui.note);
+  if (n && n.text === text) return;
+  await updateDoc(ref('notes', ui.note), { text, updatedMs: Date.now() });
+}
+function flushNote() {
+  const el = document.getElementById('note-text');
+  if (el && ui.note) return saveNote(el.value);
+  return Promise.resolve();
+}
+document.addEventListener('input', (ev) => {
+  if (ev.target.id !== 'note-text') return;
+  const text = ev.target.value;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => saveNote(text), 600);
+});
+document.addEventListener('focusout', (ev) => {
+  if (ev.target.id === 'note-text') { saveNote(ev.target.value); scheduleRender(); }
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushNote(); });
+
 // ---- Recap del mese
 function computeRecap(m) {
   const weeks = S.weeks.filter((w) => (w.weekStart || '').slice(0, 7) === m)
@@ -520,6 +647,15 @@ function renderSheet() {
       <button class="btn danger" type="button" data-a="delete-text">Elimina</button>
       <button class="btn ghost" type="button" data-a="close">Annulla</button>
     </form>`;
+  } else if (s.type === 'folder') {
+    const count = s.id ? S.notes.filter((n) => n.folderId === s.id).length : 0;
+    body = `<form class="panel" data-f="folder">
+      <h2>${s.id ? 'Cartella' : 'Nuova cartella'}</h2>
+      <div><label class="lbl" for="f-name">Nome</label><input class="field" id="f-name" name="name" value="${esc(s.name)}" required maxlength="60" autocomplete="off" placeholder="Es. Viaggi"></div>
+      <button class="btn" type="submit">Salva</button>
+      ${s.id ? `<button class="btn danger" type="button" data-a="delete-folder">Elimina cartella${count ? ` e ${count} ${count === 1 ? 'nota' : 'note'}` : ''}</button>` : ''}
+      <button class="btn ghost" type="button" data-a="close">Annulla</button>
+    </form>`;
   } else if (s.type === 'settings') {
     const perm = 'Notification' in window ? Notification.permission : 'unsupported';
     const on = perm === 'granted' && localStorage.getItem('wild-push') === '1';
@@ -561,7 +697,37 @@ document.addEventListener('click', async (ev) => {
   const v = el.dataset.v;
   if (a === 'overlay') { if (ev.target === el) closeSheet(); return; }
   switch (a) {
-    case 'tab': ui.tab = v; ui.recap = null; render(); scrollTo(0, 0); break;
+    case 'tab': await flushNote(); if (v === 'note' && ui.tab === 'note') { ui.note = null; ui.folder = null; } else if (ui.tab === 'note') ui.note = null; ui.tab = v; ui.recap = null; render(); scrollTo(0, 0); break;
+    case 'open-folder': ui.folder = id; ui.note = null; render(); scrollTo(0, 0); break;
+    case 'close-folder': ui.folder = null; render(); break;
+    case 'new-folder': openSheet({ type: 'folder', id: null, name: '' }); break;
+    case 'edit-folder': { const f = S.folders.find((x) => x.id === id); if (f) openSheet({ type: 'folder', id, name: f.name }); break; }
+    case 'delete-folder': {
+      const fid = ui.sheet.id;
+      const notes = S.notes.filter((n) => n.folderId === fid);
+      if (!confirm(notes.length ? `Eliminare la cartella e le sue ${notes.length} note?` : 'Eliminare la cartella?')) break;
+      const batch = writeBatch(db);
+      notes.forEach((n) => batch.delete(ref('notes', n.id)));
+      batch.delete(ref('folders', fid));
+      closeSheet(); ui.folder = null; ui.note = null;
+      await batch.commit();
+      render();
+      break;
+    }
+    case 'new-note': ui.note = 'new'; render(); scrollTo(0, 0); setTimeout(() => { const t = document.getElementById('note-text'); if (t) t.focus(); }, 50); break;
+    case 'open-note': ui.note = id; render(); scrollTo(0, 0); break;
+    case 'close-note': { await flushNote(); ui.note = null; if (document.activeElement) document.activeElement.blur(); render(); break; }
+    case 'delete-note': {
+      if (!confirm('Eliminare questa nota?')) break;
+      const nid = ui.note;
+      clearTimeout(noteTimer);
+      ui.note = null;
+      if (document.activeElement) document.activeElement.blur();
+      render();
+      await deleteDoc(ref('notes', nid));
+      toast('Nota eliminata');
+      break;
+    }
     case 'day': ui.day = Number(v); render(); break;
     case 'login-mode': ui.login = { mode: ui.login.mode === 'new' ? 'in' : 'new', err: '' }; render(); break;
     case 'reset-pw': {
@@ -693,6 +859,14 @@ document.addEventListener('submit', async (ev) => {
     toast('Diario salvato');
     return;
   }
+  if (kind === 'folder') {
+    const name = f.name.value.trim();
+    if (!name) return;
+    if (ui.sheet.id) await updateDoc(ref('folders', ui.sheet.id), { name });
+    else await addDoc(col('folders'), { name, order: S.folders.length, createdAt: serverTimestamp() });
+    closeSheet();
+    return;
+  }
   if (kind === 'edit-text') {
     const title = f.title.value.trim();
     if (title) await updateDoc(ref(ui.sheet.col, ui.sheet.id), { title });
@@ -721,7 +895,7 @@ document.addEventListener('submit', async (ev) => {
 });
 
 function exportBackup() {
-  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks };
+  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks, folders: S.folders, notes: S.notes };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
