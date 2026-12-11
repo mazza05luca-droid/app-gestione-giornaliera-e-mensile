@@ -53,6 +53,21 @@ function toast(msg) {
   toast.t = setTimeout(() => $toast.classList.remove('show'), 2200);
 }
 
+// ---------------------------------------------------------------- le tre aree dell'app
+const SECTIONS = {
+  giornata: { label: 'Giornata', icon: 'oggi', tabs: [['oggi', 'Oggi'], ['settimana', 'Settimana'], ['bonus', 'Bonus']] },
+  bilancio: { label: 'Bilancio', icon: 'mese', tabs: [['diario', 'Diario'], ['mese', 'Mese']] },
+  note: { label: 'Note', icon: 'note', tabs: [['note', 'Note']] },
+};
+const sectionOf = (tab) => Object.keys(SECTIONS).find((k) => SECTIONS[k].tabs.some(([t]) => t === tab)) || 'giornata';
+const lastTab = { giornata: 'oggi', bilancio: 'diario', note: 'note' };
+function subnav() {
+  const sec = SECTIONS[sectionOf(ui.tab)];
+  if (sec.tabs.length < 2) return '';
+  return `<div class="subnav" role="tablist" aria-label="${sec.label}">${sec.tabs.map(([k, l]) =>
+    `<button role="tab" data-a="tab" data-v="${k}" class="${ui.tab === k ? 'on' : ''}" aria-selected="${ui.tab === k}">${l}</button>`).join('')}</div>`;
+}
+
 // ---------------------------------------------------------------- Firebase
 if (!FIREBASE_CONFIG) {
   $app.innerHTML = '<p class="loading">Wild</p><p class="hint" style="text-align:center">Configurazione non ancora impostata.</p>';
@@ -74,7 +89,7 @@ const S = {
   tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [],
 };
 const ui = {
-  tab: ['oggi', 'bonus', 'diario', 'mese', 'note'].includes(params.get('tab')) ? params.get('tab') : 'oggi',
+  tab: ['oggi', 'settimana', 'bonus', 'diario', 'mese', 'note'].includes(params.get('tab')) ? params.get('tab') : 'oggi',
   day: romeParts().day,
   diaryDate: today(),
   month: thisMonth(),
@@ -260,10 +275,11 @@ function render() {
     $app.innerHTML = '<p class="loading">WILD</p>';
   } else {
     $tabs.hidden = false;
-    $tabs.innerHTML = [['oggi', 'Oggi'], ['bonus', 'Bonus'], ['diario', 'Diario'], ['mese', 'Mese'], ['note', 'Note']].map(([k, l]) =>
-      `<button data-a="tab" data-v="${k}" class="${ui.tab === k ? 'on' : ''}" ${ui.tab === k ? 'aria-current="page"' : ''}>${ICON[k]}${l}</button>`).join('');
-    const views = { oggi: viewOggi, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders };
-    $app.innerHTML = views[ui.tab]();
+    const cur = sectionOf(ui.tab);
+    $tabs.innerHTML = Object.entries(SECTIONS).map(([k, sec]) =>
+      `<button data-a="section" data-v="${k}" class="${cur === k ? 'on' : ''}" ${cur === k ? 'aria-current="page"' : ''}>${ICON[sec.icon]}${sec.label}</button>`).join('');
+    const views = { oggi: viewOggi, settimana: viewSettimana, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders };
+    $app.innerHTML = (ui.recap || ui.folder ? '' : subnav()) + views[ui.tab]();
     renderAsk();
   }
   if (keep) {
@@ -304,16 +320,43 @@ function taskRow(t) {
 }
 
 function viewOggi() {
+  const p = romeParts();
+  const list = S.tasks.filter((t) => t.day === p.day).sort(sortTasks);
+  const top = list.filter((t) => t.kind === 'top');
+  const rest = list.filter((t) => t.kind !== 'top');
+  const left = list.filter((t) => !t.done).length;
+  const h = Number(p.hhmm.slice(0, 2));
+  const hello = h < 5 ? 'Buonanotte' : h < 13 ? 'Buongiorno' : h < 18 ? 'Buon pomeriggio' : 'Buonasera';
+  const summary = !list.length ? 'Oggi non hai ancora niente in programma.'
+    : left === 0 ? 'Hai fatto tutto quello che avevi in programma. Grande!'
+    : `Ti ${left === 1 ? 'resta' : 'restano'} ${left} ${left === 1 ? 'cosa' : 'cose'} da fare oggi.`;
+  return `
+  <header class="head">
+    <div><p class="eyebrow">${esc(dateLabel(p.date))}</p><h1>${hello}</h1></div>
+    <button class="icon-btn" data-a="settings" aria-label="Impostazioni">${ICON.gear}</button>
+  </header>
+  <p class="lead" style="margin-top:-8px;font-size:16px;color:#C9CFDD">${summary}</p>
+  <section class="section">
+    <div class="section-head amber"><h2>LE 3 IMPORTANTI</h2><small>${top.length ? `${top.filter((t) => t.done).length} di ${top.length}` : ''}</small></div>
+    ${top.length ? top.map(taskRow).join('') : '<p class="empty">Nessuna per oggi.</p>'}
+  </section>
+  <section class="section" style="gap:0">
+    <div class="section-head" style="margin-bottom:4px"><h2>DA FARE</h2><small>${rest.length ? `${rest.filter((t) => t.done).length} di ${rest.length}` : ''}</small></div>
+    ${rest.length ? rest.map(taskRow).join('') : '<p class="empty">Niente di secondario oggi.</p>'}
+  </section>
+  <button class="add" data-a="new-task" data-v="${p.day}">+ Aggiungi per oggi</button>`;
+}
+
+function viewSettimana() {
   const dates = weekDates();
   const todayIdx = romeParts().day;
   const sel = ui.day;
   const list = S.tasks.filter((t) => t.day === sel).sort(sortTasks);
   const top = list.filter((t) => t.kind === 'top');
   const rest = list.filter((t) => t.kind !== 'top');
-  const title = sel === todayIdx ? 'Oggi' : DAYS[sel];
   return `
   <header class="head">
-    <div><p class="eyebrow">${esc(dateLabel(dates[sel]))}</p><h1>${title}</h1></div>
+    <div><p class="eyebrow">Programma la settimana</p><h1>${DAYS[sel]}${sel === todayIdx ? ' · oggi' : ''}</h1></div>
     <button class="icon-btn" data-a="settings" aria-label="Impostazioni">${ICON.gear}</button>
   </header>
   <div class="week" role="group" aria-label="Giorni della settimana">
@@ -327,7 +370,7 @@ function viewOggi() {
     <div class="section-head" style="margin-bottom:4px"><h2>DA FARE</h2><small>${rest.length ? `${rest.filter((t) => t.done).length} di ${rest.length}` : ''}</small></div>
     ${rest.length ? rest.map(taskRow).join('') : '<p class="empty">Niente di secondario per ora.</p>'}
   </section>
-  <button class="add" data-a="new-task">+ Aggiungi attività</button>`;
+  <button class="add" data-a="new-task" data-v="${sel}">+ Aggiungi a ${DAYS[sel].toLowerCase()}</button>`;
 }
 
 // ---- Bonus
@@ -697,7 +740,16 @@ document.addEventListener('click', async (ev) => {
   const v = el.dataset.v;
   if (a === 'overlay') { if (ev.target === el) closeSheet(); return; }
   switch (a) {
-    case 'tab': await flushNote(); if (v === 'note' && ui.tab === 'note') { ui.note = null; ui.folder = null; } else if (ui.tab === 'note') ui.note = null; ui.tab = v; ui.recap = null; render(); scrollTo(0, 0); break;
+    case 'tab': await flushNote(); ui.note = null; ui.recap = null; ui.tab = v; lastTab[sectionOf(v)] = v; render(); scrollTo(0, 0); break;
+    case 'section': {
+      await flushNote();
+      const same = sectionOf(ui.tab) === v;
+      ui.note = null; ui.recap = null;
+      if (same) { ui.folder = null; ui.tab = SECTIONS[v].tabs[0][0]; } else ui.tab = lastTab[v];
+      lastTab[v] = ui.tab;
+      render(); scrollTo(0, 0);
+      break;
+    }
     case 'open-folder': ui.folder = id; ui.note = null; render(); scrollTo(0, 0); break;
     case 'close-folder': ui.folder = null; render(); break;
     case 'new-folder': openSheet({ type: 'folder', id: null, name: '' }); break;
@@ -741,7 +793,11 @@ document.addEventListener('click', async (ev) => {
       if (t) await updateDoc(ref('tasks', id), { done: !t.done });
       break;
     }
-    case 'new-task': openSheet({ type: 'task', id: null, title: '', kind: S.tasks.filter((t) => t.day === ui.day && t.kind === 'top').length < 3 ? 'top' : 'todo', days: [ui.day], time: '', question: '' }); break;
+    case 'new-task': {
+      const d = v !== undefined ? Number(v) : ui.day;
+      openSheet({ type: 'task', id: null, title: '', kind: S.tasks.filter((t) => t.day === d && t.kind === 'top').length < 3 ? 'top' : 'todo', days: [d], time: '', question: '' });
+      break;
+    }
     case 'edit-task': {
       const t = S.tasks.find((x) => x.id === id);
       if (t) openSheet({ type: 'task', id, title: t.title, kind: t.kind, days: [t.day], time: t.time || '', question: t.question || '' });
@@ -924,7 +980,14 @@ setInterval(() => {
   if (today() !== lastDate) { lastDate = today(); ui.day = romeParts().day; ui.diaryDate = today(); render(); }
   if (S.loaded.tasks && S.loaded.meta) maybeReset();
 }, 60_000);
+let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+  if (S.user && hiddenAt && Date.now() - hiddenAt > 30 * 60_000 && !ui.ask && !ui.sheet) {
+    // Riaprendo l'app dopo un po': si riparte dalla giornata di oggi.
+    ui.tab = 'oggi'; ui.recap = null; ui.note = null; ui.folder = null; lastTab.giornata = 'oggi';
+    scrollTo(0, 0);
+  }
   if (document.visibilityState === 'visible' && S.user) {
     if (today() !== lastDate) { lastDate = today(); ui.day = romeParts().day; ui.diaryDate = today(); }
     if (S.loaded.tasks && S.loaded.meta) maybeReset();

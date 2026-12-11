@@ -115,7 +115,7 @@ ul.list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; 
 .link-card { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-radius: 16px; background: var(--amber); color: var(--bg); font-weight: 600; font-size: 15px; border: none; width: 100%; }
 .monthnav { display: flex; align-items: center; gap: 8px; }
 
-#tabs { position: fixed; left: 0; right: 0; bottom: 0; padding-bottom: var(--safe-bottom); background: #070B17; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); z-index: 5; }
+#tabs { position: fixed; left: 0; right: 0; bottom: 0; padding-bottom: var(--safe-bottom); background: #070B17; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); z-index: 5; }
 #tabs[hidden] { display: none; }
 #tabs button { height: 64px; border: none; background: none; color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 11px; }
 #tabs button.on { color: var(--amber); }
@@ -149,3 +149,8 @@ ul.list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; 
 .entry .note-sub { margin: 0; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .entry .note-sub span { color: var(--text); opacity: .75; margin-right: 6px; }
 textarea.note-text { min-height: 60vh; font-size: 17px; line-height: 1.5; background: rgba(10,15,31,.7); }
+
+/* Sotto-sezioni (Oggi / Settimana / Bonus, Diario / Mese) */
+.subnav { display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: rgba(10,15,31,.72); border: 1px solid var(--line); margin-bottom: 4px; }
+.subnav button { flex: 1; height: 40px; border: none; border-radius: 10px; background: none; color: var(--muted); font-size: 14px; font-weight: 600; }
+.subnav button.on { background: rgba(245,181,68,.16); color: var(--amber); }
