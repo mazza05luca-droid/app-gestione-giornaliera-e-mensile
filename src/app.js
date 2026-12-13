@@ -304,8 +304,9 @@ function viewLogin() {
 }
 
 // ---- Oggi
+// La settimana da programmare: dopo l'azzeramento di domenica alle 15:00 si vede già la prossima.
 function weekDates() {
-  const mon = mondayOf(today());
+  const mon = addDays(periodStart(), 1);
   return DAYS.map((_, i) => addDays(mon, i));
 }
 const sortTasks = (a, b) => (a.time || '99') .localeCompare(b.time || '99') || (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0);
@@ -349,14 +350,14 @@ function viewOggi() {
 
 function viewSettimana() {
   const dates = weekDates();
-  const todayIdx = romeParts().day;
+  const todayIdx = dates.indexOf(today()); // -1 se oggi non è nella settimana mostrata
   const sel = ui.day;
   const list = S.tasks.filter((t) => t.day === sel).sort(sortTasks);
   const top = list.filter((t) => t.kind === 'top');
   const rest = list.filter((t) => t.kind !== 'top');
   return `
   <header class="head">
-    <div><p class="eyebrow">Programma la settimana</p><h1>${DAYS[sel]}${sel === todayIdx ? ' · oggi' : ''}</h1></div>
+    <div><p class="eyebrow">${todayIdx < 0 ? `Prossima settimana · ${Number(dates[0].slice(8, 10))}–${Number(dates[6].slice(8, 10))} ${MONTHS[Number(dates[6].slice(5, 7)) - 1]}` : 'Programma la settimana'}</p><h1>${DAYS[sel]}${sel === todayIdx ? ' · oggi' : ''}</h1></div>
     <button class="icon-btn" data-a="settings" aria-label="Impostazioni">${ICON.gear}</button>
   </header>
   <div class="week" role="group" aria-label="Giorni della settimana">
@@ -740,7 +741,7 @@ document.addEventListener('click', async (ev) => {
   const v = el.dataset.v;
   if (a === 'overlay') { if (ev.target === el) closeSheet(); return; }
   switch (a) {
-    case 'tab': await flushNote(); ui.note = null; ui.recap = null; ui.tab = v; lastTab[sectionOf(v)] = v; render(); scrollTo(0, 0); break;
+    case 'tab': await flushNote(); ui.note = null; ui.recap = null; if (v === 'settimana' && ui.tab !== 'settimana') ui.day = weekDates().includes(today()) ? romeParts().day : 0; ui.tab = v; lastTab[sectionOf(v)] = v; render(); scrollTo(0, 0); break;
     case 'section': {
       await flushNote();
       const same = sectionOf(ui.tab) === v;

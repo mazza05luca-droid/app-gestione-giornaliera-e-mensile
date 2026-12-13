@@ -1,5 +1,5 @@
 // Wild – service worker: funziona offline, si aggiorna da solo, mostra le notifiche.
-const CACHE = 'wild-v5';
+const CACHE = 'wild-v6';
 const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
