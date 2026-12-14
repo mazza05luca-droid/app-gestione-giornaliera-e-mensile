@@ -27,9 +27,12 @@ export function viewBoards() {
   return `
   <header><p class="eyebrow">Area creativa</p><h1>Ispirazioni</h1>
   <p class="lead">Bacheche dove salvare le foto che ti piacciono, disegnare e scrivere appunti.</p></header>
-  ${boards.length ? `<div class="boards">${boards.map((b) => `<button class="board-card" data-a="open-board" data-id="${b.id}">
-      <span class="board-thumb ${b.bg === 'notte' ? 'notte' : ''}">${b.cover ? `<img src="${imgUrl(b.cover)}" alt="" loading="lazy">` : ICON.image}</span>
-      <span class="board-name">${esc(b.name)}</span></button>`).join('')}</div>`
+  ${boards.length ? `<div class="boards">${boards.map((b) => `<div class="board-card">
+      <button class="board-open" data-a="open-board" data-id="${b.id}">
+        <span class="board-thumb ${b.bg === 'notte' ? 'notte' : ''}">${b.cover ? `<img src="${imgUrl(b.cover)}" alt="" loading="lazy">` : ICON.image}</span>
+        <span class="board-name">${esc(b.name)}</span></button>
+      <button class="board-del" data-a="ask-delete-board" data-id="${b.id}" aria-label="Elimina ${esc(b.name)}">${ICON.trash}</button>
+    </div>`).join('')}</div>`
     : '<p class="empty">Ancora nessuna bacheca. Creane una per iniziare.</p>'}
   <button class="add" data-a="new-board">+ Nuova bacheca</button>`;
 }
@@ -40,7 +43,9 @@ export function viewBoardShell() {
   return `
   <div class="board-top">
     <button class="btn ghost" data-a="close-board" style="height:40px;padding:0 12px;font-size:14px">← Bacheche</button>
-    <button class="board-title" data-a="edit-board" data-id="${b.id}" aria-label="Rinomina o elimina la bacheca">${C.esc(b.name)}</button>
+    <button class="board-title" data-a="edit-board" data-id="${b.id}" aria-label="Rinomina la bacheca">${C.esc(b.name)}</button>
+    <button class="icon-btn" data-a="edit-board" data-id="${b.id}" aria-label="Impostazioni della bacheca">${C.ICON.gear}</button>
+    <button class="icon-btn danger-ic" data-a="ask-delete-board" data-id="${b.id}" aria-label="Elimina la bacheca">${C.ICON.trash}</button>
   </div>
   <div id="board-sel" class="board-sel"></div>
   <div id="board-wrap">

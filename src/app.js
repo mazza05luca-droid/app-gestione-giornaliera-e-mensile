@@ -52,6 +52,7 @@ const ICON = {
   eraser: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20H8l-5-5a2 2 0 0 1 0-2.8l9.2-9.2a2 2 0 0 1 2.8 0l5.6 5.6a2 2 0 0 1 0 2.8L13 19"/><path d="M6.5 10.5l7 7"/></svg>',
   text: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>',
   undo: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>',
+  trash: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>',
   folder: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   mese: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>',
 };
@@ -904,9 +905,11 @@ document.addEventListener('click', async (ev) => {
     case 'new-board': openSheet({ type: 'board', id: null, name: '', bg: 'carta' }); break;
     case 'edit-board': { const b = S.boards.find((x) => x.id === id); if (b) openSheet({ type: 'board', id, name: b.name, bg: b.bg || 'carta' }); break; }
     case 'board-bg': { const f = $sheet.querySelector('form[data-f="board"]'); if (f) ui.sheet.name = f.name.value; ui.sheet.bg = v; renderSheet(); break; }
-    case 'delete-board': {
-      if (!confirm('Eliminare la bacheca con tutte le sue foto, scritte e disegni?')) break;
-      const bid = ui.sheet.id;
+    case 'delete-board':
+    case 'ask-delete-board': {
+      const bid = a === 'delete-board' ? ui.sheet.id : id;
+      const b = S.boards.find((x) => x.id === bid);
+      if (!b || !confirm(`Eliminare la bacheca "${b.name}" con tutte le sue foto, scritte e disegni? Non si può annullare.`)) break;
       closeSheet(); ui.board = null; render();
       try { await deleteBoard(bid); toast('Bacheca eliminata'); } catch (e) { console.error(e); toast('Non sono riuscito a eliminarla'); }
       break;
