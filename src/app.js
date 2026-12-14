@@ -282,13 +282,14 @@ function render() {
   const keep = a && a.id && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') ? { id: a.id, v: a.value, s: a.selectionStart, e: a.selectionEnd } : null;
   const inBoard = !!(S.user && S.loaded.tasks && ui.tab === 'bacheche' && ui.board && S.boards.some((b) => b.id === ui.board));
   document.body.classList.toggle('in-board', inBoard);
+  document.body.classList.toggle('in-free', inBoard && (S.boards.find((b) => b.id === ui.board) || {}).bg === 'libero');
   // La bacheca aperta si aggiorna da sola, senza ridisegnare tutta la pagina.
   if (inBoard && boardState.id === ui.board && document.getElementById('board-root')) {
     const t = document.querySelector('.board-title');
     const b = S.boards.find((x) => x.id === ui.board);
     if (t && b && t.textContent !== b.name) t.textContent = b.name;
     const root = document.getElementById('board-root');
-    if (root && b) root.classList.toggle('notte', b.bg === 'notte');
+    if (root && b && b.bg !== 'libero') root.classList.toggle('notte', b.bg === 'notte');
     syncBoard();
     renderAsk();
     return;
@@ -723,9 +724,11 @@ function renderSheet() {
     body = `<form class="panel" data-f="board">
       <h2>${s.id ? 'Bacheca' : 'Nuova bacheca'}</h2>
       <div><label class="lbl" for="b-name">Nome</label><input class="field" id="b-name" name="name" value="${esc(s.name)}" required maxlength="60" autocomplete="off" placeholder="Es. Reference vestiti"></div>
-      <div><span class="lbl">Sfondo</span><div class="seg" role="group" aria-label="Sfondo">
-        <button type="button" data-a="board-bg" data-v="carta" class="${s.bg !== 'notte' ? 'on' : ''}">Carta bianca</button>
-        <button type="button" data-a="board-bg" data-v="notte" class="${s.bg === 'notte' ? 'on' : ''}">Notte</button></div></div>
+      <div><span class="lbl">Tipo di bacheca</span><div class="seg seg3" role="group" aria-label="Tipo di bacheca">
+        <button type="button" data-a="board-bg" data-v="carta" class="${s.bg !== 'notte' && s.bg !== 'libero' ? 'on' : ''}">Carta bianca</button>
+        <button type="button" data-a="board-bg" data-v="notte" class="${s.bg === 'notte' ? 'on' : ''}">Notte</button>
+        <button type="button" data-a="board-bg" data-v="libero" class="${s.bg === 'libero' ? 'on' : ''}">Spazio libero</button></div>
+        <p class="hint" style="margin-top:8px">${s.bg === 'libero' ? 'Uno spazio enorme senza bordi: ti sposti trascinando e fai lo zoom con due dita. Perfetto per tante foto e mappe.' : 'Un foglio che si allunga verso il basso man mano che aggiungi cose.'}</p></div>
       <button class="btn" type="submit">${s.id ? 'Salva' : 'Crea'}</button>
       ${s.id ? '<button class="btn danger" type="button" data-a="delete-board">Elimina bacheca</button>' : ''}
       <button class="btn ghost" type="button" data-a="close">Annulla</button>
@@ -989,8 +992,13 @@ document.addEventListener('submit', async (ev) => {
     if (!name) return;
     const s = ui.sheet;
     closeSheet();
-    if (s.id) await updateDoc(ref('boards', s.id), { name, bg: s.bg === 'notte' ? 'notte' : 'carta' });
-    else { ui.board = await createBoard(name, s.bg === 'notte' ? 'notte' : 'carta'); render(); scrollTo(0, 0); }
+    const bg = ['notte', 'libero'].includes(s.bg) ? s.bg : 'carta';
+    if (s.id) {
+      const old = S.boards.find((x) => x.id === s.id);
+      await updateDoc(ref('boards', s.id), { name, bg });
+      // cambiando tipo (foglio <-> spazio libero) ridisegno la bacheca da capo
+      if (old && (old.bg === 'libero') !== (bg === 'libero') && ui.board === s.id) { leaveBoard(); render(); }
+    } else { ui.board = await createBoard(name, bg); render(); scrollTo(0, 0); }
     return;
   }
   if (kind === 'btext') {
