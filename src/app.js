@@ -10,6 +10,10 @@ import {
 } from 'firebase/firestore';
 import { FIREBASE_CONFIG, VAPID_PUBLIC_KEY } from './config.js';
 import { romeParts, addDays, mondayOf, periodStart, dayIndex } from '../shared/time.js';
+import {
+  initBoard, viewBoards, viewBoardShell, mountBoard, leaveBoard, syncBoard, boardState, boardAction,
+  saveText, deleteText, deleteBoard, createBoard, PEN_COLORS,
+} from './board.js';
 
 // ---------------------------------------------------------------- utilità
 const $app = document.getElementById('app');
@@ -42,6 +46,12 @@ const ICON = {
   bonus: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>',
   diario: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4h12a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4z"/><path d="M8 9h8M8 13h6"/></svg>',
   note: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>',
+  image: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>',
+  hand: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>',
+  pen: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  eraser: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20H8l-5-5a2 2 0 0 1 0-2.8l9.2-9.2a2 2 0 0 1 2.8 0l5.6 5.6a2 2 0 0 1 0 2.8L13 19"/><path d="M6.5 10.5l7 7"/></svg>',
+  text: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>',
+  undo: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>',
   folder: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   mese: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>',
 };
@@ -58,9 +68,10 @@ const SECTIONS = {
   giornata: { label: 'Giornata', icon: 'oggi', tabs: [['oggi', 'Oggi'], ['settimana', 'Settimana'], ['bonus', 'Bonus']] },
   bilancio: { label: 'Bilancio', icon: 'mese', tabs: [['diario', 'Diario'], ['mese', 'Mese']] },
   note: { label: 'Note', icon: 'note', tabs: [['note', 'Note']] },
+  ispira: { label: 'Ispirazioni', icon: 'image', tabs: [['bacheche', 'Bacheche']] },
 };
 const sectionOf = (tab) => Object.keys(SECTIONS).find((k) => SECTIONS[k].tabs.some(([t]) => t === tab)) || 'giornata';
-const lastTab = { giornata: 'oggi', bilancio: 'diario', note: 'note' };
+const lastTab = { giornata: 'oggi', bilancio: 'diario', note: 'note', ispira: 'bacheche' };
 function subnav() {
   const sec = SECTIONS[sectionOf(ui.tab)];
   if (sec.tabs.length < 2) return '';
@@ -86,16 +97,17 @@ const params = new URLSearchParams(location.search);
 const S = {
   user: null,
   loaded: {},
-  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [],
+  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [], boards: [],
 };
 const ui = {
-  tab: ['oggi', 'settimana', 'bonus', 'diario', 'mese', 'note'].includes(params.get('tab')) ? params.get('tab') : 'oggi',
+  tab: ['oggi', 'settimana', 'bonus', 'diario', 'mese', 'note', 'bacheche'].includes(params.get('tab')) ? params.get('tab') : 'oggi',
   day: romeParts().day,
   diaryDate: today(),
   month: thisMonth(),
   recap: null, // mese del recap aperto
   folder: null, // cartella delle note aperta
   note: null, // nota aperta ('new' = nuova, non ancora salvata)
+  board: null, // bacheca aperta
   ask: params.get('ask'),
   sheet: null,
   login: { mode: 'in', err: '' },
@@ -125,6 +137,7 @@ onAuthStateChanged(auth, (user) => {
   listen('weeks', (rows) => { S.weeks = rows; });
   listen('folders', (rows) => { S.folders = rows; });
   listen('notes', (rows) => { S.notes = rows; });
+  listen('boards', (rows) => { S.boards = rows; });
   unsub.push(onSnapshot(ref('meta', 'state'), (snap) => {
     S.meta = snap.exists() ? snap.data() : {};
     S.loaded.meta = true;
@@ -266,6 +279,19 @@ function render() {
   // Conserva quello che stai scrivendo se la pagina si aggiorna.
   const a = document.activeElement;
   const keep = a && a.id && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') ? { id: a.id, v: a.value, s: a.selectionStart, e: a.selectionEnd } : null;
+  const inBoard = !!(S.user && S.loaded.tasks && ui.tab === 'bacheche' && ui.board && S.boards.some((b) => b.id === ui.board));
+  document.body.classList.toggle('in-board', inBoard);
+  // La bacheca aperta si aggiorna da sola, senza ridisegnare tutta la pagina.
+  if (inBoard && boardState.id === ui.board && document.getElementById('board-root')) {
+    const t = document.querySelector('.board-title');
+    const b = S.boards.find((x) => x.id === ui.board);
+    if (t && b && t.textContent !== b.name) t.textContent = b.name;
+    const root = document.getElementById('board-root');
+    if (root && b) root.classList.toggle('notte', b.bg === 'notte');
+    syncBoard();
+    renderAsk();
+    return;
+  }
 
   if (!S.user) {
     $tabs.hidden = true;
@@ -278,8 +304,9 @@ function render() {
     const cur = sectionOf(ui.tab);
     $tabs.innerHTML = Object.entries(SECTIONS).map(([k, sec]) =>
       `<button data-a="section" data-v="${k}" class="${cur === k ? 'on' : ''}" ${cur === k ? 'aria-current="page"' : ''}>${ICON[sec.icon]}${sec.label}</button>`).join('');
-    const views = { oggi: viewOggi, settimana: viewSettimana, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders };
-    $app.innerHTML = (ui.recap || ui.folder ? '' : subnav()) + views[ui.tab]();
+    const views = { oggi: viewOggi, settimana: viewSettimana, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders, bacheche: ui.board ? viewBoardShell : viewBoards };
+    $app.innerHTML = (ui.recap || ui.folder || ui.board ? '' : subnav()) + views[ui.tab]();
+    if (inBoard) mountBoard(); else if (boardState.id) leaveBoard();
     renderAsk();
   }
   if (keep) {
@@ -691,6 +718,27 @@ function renderSheet() {
       <button class="btn danger" type="button" data-a="delete-text">Elimina</button>
       <button class="btn ghost" type="button" data-a="close">Annulla</button>
     </form>`;
+  } else if (s.type === 'board') {
+    body = `<form class="panel" data-f="board">
+      <h2>${s.id ? 'Bacheca' : 'Nuova bacheca'}</h2>
+      <div><label class="lbl" for="b-name">Nome</label><input class="field" id="b-name" name="name" value="${esc(s.name)}" required maxlength="60" autocomplete="off" placeholder="Es. Reference vestiti"></div>
+      <div><span class="lbl">Sfondo</span><div class="seg" role="group" aria-label="Sfondo">
+        <button type="button" data-a="board-bg" data-v="carta" class="${s.bg !== 'notte' ? 'on' : ''}">Carta bianca</button>
+        <button type="button" data-a="board-bg" data-v="notte" class="${s.bg === 'notte' ? 'on' : ''}">Notte</button></div></div>
+      <button class="btn" type="submit">${s.id ? 'Salva' : 'Crea'}</button>
+      ${s.id ? '<button class="btn danger" type="button" data-a="delete-board">Elimina bacheca</button>' : ''}
+      <button class="btn ghost" type="button" data-a="close">Annulla</button>
+    </form>`;
+  } else if (s.type === 'btext') {
+    body = `<form class="panel" data-f="btext">
+      <h2>${s.id ? 'Modifica scritta' : 'Scrivi'}</h2>
+      <label class="sr" for="bt-text">Testo</label>
+      <textarea class="field" id="bt-text" name="text" rows="4" maxlength="2000" placeholder="Un appunto, un'idea…">${esc(s.text)}</textarea>
+      <div class="pen-row in-sheet">${PEN_COLORS.map((c) => `<button type="button" data-a="btext-color" data-v="${c}" class="swatch ${s.color === c ? 'on' : ''}" style="background:${c}" aria-label="Colore ${c}" aria-pressed="${s.color === c}"></button>`).join('')}</div>
+      <button class="btn" type="submit">Salva</button>
+      ${s.id ? '<button class="btn danger" type="button" data-a="btext-del">Elimina scritta</button>' : ''}
+      <button class="btn ghost" type="button" data-a="close">Annulla</button>
+    </form>`;
   } else if (s.type === 'folder') {
     const count = s.id ? S.notes.filter((n) => n.folderId === s.id).length : 0;
     body = `<form class="panel" data-f="folder">
@@ -729,7 +777,10 @@ function renderSheet() {
   $sheet.innerHTML = `<div class="overlay" data-a="overlay">${body}</div>`;
 }
 
-function openSheet(s) { ui.sheet = s; renderSheet(); }
+function openSheet(s) {
+  ui.sheet = s; ui.sheetAt = Date.now(); renderSheet();
+  if (s.type === 'btext') setTimeout(() => { const t = document.getElementById('bt-text'); if (t) t.focus(); }, 80);
+}
 function closeSheet() { ui.sheet = null; renderSheet(); }
 
 // ---------------------------------------------------------------- azioni
@@ -739,7 +790,7 @@ document.addEventListener('click', async (ev) => {
   const a = el.dataset.a;
   const id = el.dataset.id;
   const v = el.dataset.v;
-  if (a === 'overlay') { if (ev.target === el) closeSheet(); return; }
+  if (a === 'overlay') { if (ev.target === el && Date.now() - (ui.sheetAt || 0) > 450) closeSheet(); return; }
   switch (a) {
     case 'tab': await flushNote(); ui.note = null; ui.recap = null; if (v === 'settimana' && ui.tab !== 'settimana') ui.day = weekDates().includes(today()) ? romeParts().day : 0; ui.tab = v; lastTab[sectionOf(v)] = v; render(); scrollTo(0, 0); break;
     case 'section': {
@@ -848,7 +899,21 @@ document.addEventListener('click', async (ev) => {
       break;
     }
     case 'ask-no': ui.ask = null; renderAsk(); toast('Ok, la lascio da fare'); break;
-    default: break;
+    case 'open-board': ui.board = id; render(); scrollTo(0, 0); break;
+    case 'close-board': ui.board = null; render(); scrollTo(0, 0); break;
+    case 'new-board': openSheet({ type: 'board', id: null, name: '', bg: 'carta' }); break;
+    case 'edit-board': { const b = S.boards.find((x) => x.id === id); if (b) openSheet({ type: 'board', id, name: b.name, bg: b.bg || 'carta' }); break; }
+    case 'board-bg': { const f = $sheet.querySelector('form[data-f="board"]'); if (f) ui.sheet.name = f.name.value; ui.sheet.bg = v; renderSheet(); break; }
+    case 'delete-board': {
+      if (!confirm('Eliminare la bacheca con tutte le sue foto, scritte e disegni?')) break;
+      const bid = ui.sheet.id;
+      closeSheet(); ui.board = null; render();
+      try { await deleteBoard(bid); toast('Bacheca eliminata'); } catch (e) { console.error(e); toast('Non sono riuscito a eliminarla'); }
+      break;
+    }
+    case 'btext-color': { const f = $sheet.querySelector('form[data-f="btext"]'); if (f) ui.sheet.text = f.text.value; ui.sheet.color = v; renderSheet(); break; }
+    case 'btext-del': { const tid = ui.sheet.id; closeSheet(); await deleteText(tid); break; }
+    default: await boardAction(a, v, el); break;
   }
 });
 
@@ -916,6 +981,22 @@ document.addEventListener('submit', async (ev) => {
     toast('Diario salvato');
     return;
   }
+  if (kind === 'board') {
+    const name = f.name.value.trim();
+    if (!name) return;
+    const s = ui.sheet;
+    closeSheet();
+    if (s.id) await updateDoc(ref('boards', s.id), { name, bg: s.bg === 'notte' ? 'notte' : 'carta' });
+    else { ui.board = await createBoard(name, s.bg === 'notte' ? 'notte' : 'carta'); render(); scrollTo(0, 0); }
+    return;
+  }
+  if (kind === 'btext') {
+    const s = ui.sheet;
+    const text = f.text.value.replace(/\s+$/, '');
+    closeSheet();
+    await saveText(s, text, s.color);
+    return;
+  }
   if (kind === 'folder') {
     const name = f.name.value.trim();
     if (!name) return;
@@ -952,7 +1033,7 @@ document.addEventListener('submit', async (ev) => {
 });
 
 function exportBackup() {
-  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks, folders: S.folders, notes: S.notes };
+  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks, folders: S.folders, notes: S.notes, boards: S.boards };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -960,6 +1041,8 @@ function exportBackup() {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+
+initBoard({ S, ui, col, ref, db, auth, toast, openSheet, esc, ICON, api });
 
 // ---------------------------------------------------------------- service worker
 if ('serviceWorker' in navigator) {
@@ -986,7 +1069,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
   if (S.user && hiddenAt && Date.now() - hiddenAt > 30 * 60_000 && !ui.ask && !ui.sheet) {
     // Riaprendo l'app dopo un po': si riparte dalla giornata di oggi.
-    ui.tab = 'oggi'; ui.recap = null; ui.note = null; ui.folder = null; lastTab.giornata = 'oggi';
+    ui.tab = 'oggi'; ui.recap = null; ui.note = null; ui.folder = null; ui.board = null; lastTab.giornata = 'oggi';
     scrollTo(0, 0);
   }
   if (document.visibilityState === 'visible' && S.user) {

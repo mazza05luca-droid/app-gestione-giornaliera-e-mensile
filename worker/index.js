@@ -48,6 +48,8 @@ async function verifyUser(request, env) {
   if (parts.length !== 3) return null;
   const header = b64urlJson(parts[0]);
   const payload = b64urlJson(parts[1]);
+  // Solo per le prove in locale con l'emulatore Firebase (mai impostato online).
+  if (env.DEV_INSECURE_AUTH === '1' && header.alg === 'none') return payload.sub || null;
   const now = Math.floor(Date.now() / 1000);
   const pid = env.FIREBASE_PROJECT_ID;
   if (payload.aud !== pid || payload.iss !== `https://securetoken.google.com/${pid}`) return null;
@@ -123,6 +125,13 @@ export function messagesFor(user, when) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    // Foto delle bacheche: /img/<uid>/<id> (id casuale e lungo, non indovinabile)
+    const im = url.pathname.match(/^\/img\/([A-Za-z0-9]{10,64})\/([a-f0-9]{32})$/);
+    if (im && request.method === 'GET') {
+      const { value, metadata } = await env.WILD_KV.getWithMetadata(`img:${im[1]}:${im[2]}`, 'arrayBuffer');
+      if (!value) return new Response('Non trovata', { status: 404 });
+      return new Response(value, { headers: { 'Content-Type': (metadata && metadata.type) || 'image/jpeg', 'Cache-Control': 'public, max-age=31536000, immutable' } });
+    }
     if (!url.pathname.startsWith('/api/')) {
       if (request.headers.get('If-None-Match') === `"${VERSION}"`) return new Response(null, { status: 304 });
       return serveStatic(url);
@@ -131,7 +140,23 @@ export default {
 
     const uid = await verifyUser(request, env);
     if (!uid) return json({ error: 'auth' }, 401);
+
+    if (url.pathname === '/api/img') {
+      const type = request.headers.get('Content-Type') || '';
+      if (!/^image\/(jpeg|png|webp)$/.test(type)) return json({ error: 'type' }, 400);
+      const data = await request.arrayBuffer();
+      if (!data.byteLength || data.byteLength > 8 * 1024 * 1024) return json({ error: 'size' }, 413);
+      const id = crypto.randomUUID().replace(/-/g, '');
+      await env.WILD_KV.put(`img:${uid}:${id}`, data, { metadata: { type } });
+      return json({ id });
+    }
+
     const body = await request.json().catch(() => ({}));
+    if (url.pathname === '/api/img/delete') {
+      const ids = (Array.isArray(body.ids) ? body.ids : []).filter((x) => /^[a-f0-9]{32}$/.test(x)).slice(0, 200);
+      for (const id of ids) await env.WILD_KV.delete(`img:${uid}:${id}`);
+      return json({ ok: true, deleted: ids.length });
+    }
     const user = await getUser(env, uid);
     const subject = url.origin;
 

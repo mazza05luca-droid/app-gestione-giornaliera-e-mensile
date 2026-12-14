@@ -1,0 +1,503 @@
+// Wild – Ispirazioni: bacheche con foto, disegni e appunti.
+import {
+  onSnapshot, query, where, getDocs, doc, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp,
+} from 'firebase/firestore';
+
+export const BW = 1000; // larghezza logica della bacheca (le coordinate sono in questa scala)
+export const PEN_COLORS = ['#141413', '#FFFFFF', '#F5B544', '#F4987C', '#3CCB8E', '#5B8CFF', '#A35CFF'];
+const PEN_SIZES = [[4, 'Fine'], [9, 'Media'], [22, 'Grossa']];
+
+let C = null; // dipendenze passate da app.js
+export function initBoard(ctx) { C = ctx; }
+
+const B = {
+  id: null, items: [], strokes: [], unsub: [], tool: 'move', color: '#141413', size: 9,
+  sel: null, undo: [], scale: 1, els: new Map(), drawing: null, drag: null, erasing: false, bound: false, uploading: 0,
+};
+export const boardState = B;
+
+const imgUrl = (id) => `/img/${C.S.user.uid}/${id}`;
+const board = () => C.S.boards.find((b) => b.id === B.id);
+const touchBoard = (extra = {}) => updateDoc(C.ref('boards', B.id), { updatedMs: Date.now(), ...extra }).catch(() => {});
+
+// ---------------------------------------------------------------- viste
+export function viewBoards() {
+  const { S, esc, ICON } = C;
+  const boards = [...S.boards].sort((a, b) => (b.updatedMs || 0) - (a.updatedMs || 0));
+  return `
+  <header><p class="eyebrow">Area creativa</p><h1>Ispirazioni</h1>
+  <p class="lead">Bacheche dove salvare le foto che ti piacciono, disegnare e scrivere appunti.</p></header>
+  ${boards.length ? `<div class="boards">${boards.map((b) => `<button class="board-card" data-a="open-board" data-id="${b.id}">
+      <span class="board-thumb ${b.bg === 'notte' ? 'notte' : ''}">${b.cover ? `<img src="${imgUrl(b.cover)}" alt="" loading="lazy">` : ICON.image}</span>
+      <span class="board-name">${esc(b.name)}</span></button>`).join('')}</div>`
+    : '<p class="empty">Ancora nessuna bacheca. Creane una per iniziare.</p>'}
+  <button class="add" data-a="new-board">+ Nuova bacheca</button>`;
+}
+
+export function viewBoardShell() {
+  const b = C.S.boards.find((x) => x.id === C.ui.board);
+  if (!b) { C.ui.board = null; return viewBoards(); }
+  return `
+  <div class="board-top">
+    <button class="btn ghost" data-a="close-board" style="height:40px;padding:0 12px;font-size:14px">← Bacheche</button>
+    <button class="board-title" data-a="edit-board" data-id="${b.id}" aria-label="Rinomina o elimina la bacheca">${C.esc(b.name)}</button>
+  </div>
+  <div id="board-sel" class="board-sel"></div>
+  <div id="board-wrap">
+    <div id="board-root" class="board ${b.bg === 'notte' ? 'notte' : ''}">
+      <svg id="board-ink" class="board-ink" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" aria-hidden="true"></svg>
+    </div>
+  </div>
+  <div id="board-tools" class="board-tools"></div>
+  <input type="file" id="board-file" accept="image/*" multiple hidden>`;
+}
+
+// ---------------------------------------------------------------- apertura / chiusura
+export function mountBoard() {
+  const id = C.ui.board;
+  if (B.id !== id) {
+    leaveBoard();
+    B.id = id;
+    B.items = []; B.strokes = []; B.undo = []; B.sel = null; B.tool = 'move';
+    B.color = (board() && board().bg === 'notte') ? '#FFFFFF' : '#141413';
+    B.unsub.push(onSnapshot(query(C.col('bitems'), where('boardId', '==', id)), (snap) => {
+      B.items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      syncBoard();
+    }));
+    B.unsub.push(onSnapshot(query(C.col('strokes'), where('boardId', '==', id)), (snap) => {
+      B.strokes = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.t || 0) - (b.t || 0));
+      syncBoard();
+    }));
+  }
+  B.els = new Map();
+  const root = document.getElementById('board-root');
+  root.addEventListener('pointerdown', onDown);
+  root.addEventListener('dragover', (e) => e.preventDefault());
+  root.addEventListener('drop', (e) => {
+    e.preventDefault();
+    addPhotos([...(e.dataTransfer?.files || [])], pointFromEvent(e));
+  });
+  document.getElementById('board-file').addEventListener('change', (e) => {
+    addPhotos([...e.target.files]);
+    e.target.value = '';
+  });
+  if (!B.bound) {
+    B.bound = true;
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('resize', () => { if (B.id && document.getElementById('board-root')) syncBoard(); });
+    document.addEventListener('paste', (e) => {
+      if (!B.id || !document.getElementById('board-root')) return;
+      const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
+      if (files.length) { e.preventDefault(); addPhotos(files); }
+    });
+  }
+  syncBoard();
+  renderTools();
+}
+
+export function leaveBoard() {
+  B.unsub.forEach((u) => u());
+  B.unsub = [];
+  B.id = null;
+  B.sel = null;
+  B.drag = null;
+  B.drawing = null;
+}
+
+// ---------------------------------------------------------------- disegno della bacheca
+function boardHeight() {
+  let max = 0;
+  for (const it of B.items) max = Math.max(max, it.y + (it.type === 'photo' ? it.w * (it.ar || 1) : (it.size || 40) * 3));
+  for (const s of B.strokes) for (let i = 1; i < s.pts.length; i += 2) max = Math.max(max, s.pts[i]);
+  return Math.max(1400, Math.ceil(max + 700));
+}
+
+function pathD(pts) {
+  if (pts.length < 4) return pts.length === 2 ? `M${pts[0]} ${pts[1]}l0.1 0` : '';
+  let d = `M${pts[0]} ${pts[1]}`;
+  for (let i = 2; i < pts.length - 2; i += 2) {
+    const mx = (pts[i] + pts[i + 2]) / 2; const my = (pts[i + 1] + pts[i + 3]) / 2;
+    d += `Q${pts[i]} ${pts[i + 1]} ${mx} ${my}`;
+  }
+  return d + `L${pts[pts.length - 2]} ${pts[pts.length - 1]}`;
+}
+const strokeSvg = (s) => `<path d="${pathD(s.pts)}" fill="none" stroke="${s.color}" stroke-width="${s.w}" stroke-linecap="round" stroke-linejoin="round"${s.w >= 20 ? ' stroke-opacity=".55"' : ''}/>`;
+
+export function syncBoard() {
+  const root = document.getElementById('board-root');
+  if (!root || !B.id) return;
+  B.scale = root.parentElement.clientWidth / BW;
+  const H = boardHeight();
+  root.style.height = `${H * B.scale}px`;
+  root.classList.toggle('tool-move', B.tool === 'move');
+  root.classList.toggle('tool-draw', B.tool !== 'move');
+  const seen = new Set();
+  for (const it of B.items) {
+    seen.add(it.id);
+    let el = B.els.get(it.id);
+    if (!el) {
+      el = document.createElement('div');
+      el.className = `bitem ${it.type}`;
+      el.dataset.id = it.id;
+      el.innerHTML = (it.type === 'photo' ? `<img src="${imgUrl(it.imgId)}" alt="" draggable="false">` : '<div class="txt"></div>') + '<span class="handle" aria-hidden="true"></span>';
+      root.appendChild(el);
+      B.els.set(it.id, el);
+    }
+    if (!(B.drag && B.drag.id === it.id)) place(el, it);
+    if (it.type === 'text') {
+      const t = el.querySelector('.txt');
+      if (t.textContent !== it.text) t.textContent = it.text;
+      t.style.color = it.color || '#141413';
+    }
+    el.classList.toggle('sel', B.sel === it.id);
+  }
+  for (const [id, el] of B.els) if (!seen.has(id)) { el.remove(); B.els.delete(id); }
+  if (B.sel && !seen.has(B.sel)) B.sel = null;
+  const ink = document.getElementById('board-ink');
+  ink.setAttribute('viewBox', `0 0 ${BW} ${H}`);
+  ink.innerHTML = B.strokes.map(strokeSvg).join('') + (B.drawing ? strokeSvg(B.drawing) : '');
+  renderSel();
+}
+
+function place(el, it) {
+  const s = B.scale;
+  el.style.left = `${it.x * s}px`;
+  el.style.top = `${it.y * s}px`;
+  el.style.width = `${it.w * s}px`;
+  if (it.type === 'photo') el.style.height = `${it.w * (it.ar || 1) * s}px`;
+  else el.querySelector('.txt').style.fontSize = `${(it.size || 40) * s}px`;
+  el.style.zIndex = String((it.type === 'text' ? 3000 : 10) + (it.z || 0));
+}
+
+function renderTools() {
+  const el = document.getElementById('board-tools');
+  if (!el) return;
+  const { ICON } = C;
+  const tool = (k, label, icon) => `<button data-a="btool" data-v="${k}" class="${B.tool === k ? 'on' : ''}" aria-pressed="${B.tool === k}">${icon}<span>${label}</span></button>`;
+  el.innerHTML = `
+    ${B.tool === 'pen' ? `<div class="pen-row">
+      ${PEN_COLORS.map((c) => `<button data-a="bcolor" data-v="${c}" class="swatch ${B.color === c ? 'on' : ''}" style="background:${c}" aria-label="Colore ${c}" aria-pressed="${B.color === c}"></button>`).join('')}
+      <span class="sep"></span>
+      ${PEN_SIZES.map(([w, l]) => `<button data-a="bsize" data-v="${w}" class="size ${B.size === w ? 'on' : ''}" aria-label="Tratto ${l}" aria-pressed="${B.size === w}"><i style="width:${Math.min(w, 18) + 2}px;height:${Math.min(w, 18) + 2}px"></i></button>`).join('')}
+    </div>` : ''}
+    ${B.tool === 'move' ? '<p class="tool-hint">Trascina foto e scritte per spostarle, l’angolo per ingrandirle.</p>' : ''}
+    ${B.tool === 'text' ? '<p class="tool-hint">Tocca un punto della bacheca per scrivere lì.</p>' : ''}
+    ${B.tool === 'eraser' ? '<p class="tool-hint">Passa il dito sui disegni da cancellare.</p>' : ''}
+    <div class="tool-row">
+      ${tool('move', 'Sposta', ICON.hand)}
+      ${tool('pen', 'Penna', ICON.pen)}
+      ${tool('eraser', 'Gomma', ICON.eraser)}
+      ${tool('text', 'Testo', ICON.text)}
+      <button data-a="bphoto">${ICON.image}<span>Foto</span></button>
+      <button data-a="bundo" ${B.undo.length ? '' : 'disabled'}>${ICON.undo}<span>Annulla</span></button>
+    </div>`;
+}
+
+function renderSel() {
+  const el = document.getElementById('board-sel');
+  if (!el) return;
+  const it = B.sel && B.items.find((x) => x.id === B.sel);
+  el.innerHTML = it ? `
+    ${it.type === 'text' ? '<button class="btn ghost" data-a="bsel-edit">Modifica</button>' : ''}
+    <button class="btn ghost" data-a="bsel-front">Porta davanti</button>
+    <button class="btn danger" data-a="bsel-del">Elimina</button>` : '';
+  el.classList.toggle('show', !!it);
+}
+
+// ---------------------------------------------------------------- tocchi e mouse
+function pointFromEvent(e) {
+  const root = document.getElementById('board-root');
+  const r = root.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / B.scale, y: (e.clientY - r.top) / B.scale };
+}
+
+function onDown(e) {
+  if (e.button > 0) return;
+  const p = pointFromEvent(e);
+  const itemEl = e.target.closest('.bitem');
+  if (B.tool === 'pen') {
+    e.preventDefault();
+    B.drawing = { pts: [Math.round(p.x), Math.round(p.y)], color: B.color, w: B.size };
+    B.pointer = e.pointerId;
+    syncInk();
+    return;
+  }
+  if (B.tool === 'eraser') {
+    e.preventDefault();
+    B.erasing = true;
+    eraseAt(p);
+    return;
+  }
+  if (B.tool === 'text') {
+    e.preventDefault();
+    const it = itemEl && B.items.find((x) => x.id === itemEl.dataset.id && x.type === 'text');
+    setTimeout(() => {
+      if (it) C.openSheet({ type: 'btext', id: it.id, text: it.text, color: it.color || B.color });
+      else C.openSheet({ type: 'btext', id: null, x: Math.max(0, p.x - 20), y: Math.max(0, p.y - 20), text: '', color: B.color === '#FFFFFF' && !isNight() ? '#141413' : B.color });
+    }, 0);
+    return;
+  }
+  // Sposta
+  if (!itemEl) {
+    if (B.sel) { B.sel = null; syncBoard(); }
+    return;
+  }
+  e.preventDefault();
+  const it = B.items.find((x) => x.id === itemEl.dataset.id);
+  if (!it) return;
+  const wasSel = B.sel === it.id;
+  B.sel = it.id;
+  B.drag = {
+    id: it.id, el: itemEl, start: p, x: it.x, y: it.y, w: it.w, size: it.size, moved: false, wasSel,
+    resize: !!e.target.closest('.handle'),
+  };
+  syncBoard();
+}
+
+const isNight = () => (board() && board().bg === 'notte');
+
+function onMove(e) {
+  if (!B.id) return;
+  if (B.drawing) {
+    e.preventDefault();
+    const p = pointFromEvent(e);
+    const pts = B.drawing.pts;
+    const dx = p.x - pts[pts.length - 2]; const dy = p.y - pts[pts.length - 1];
+    if (dx * dx + dy * dy >= 9) { pts.push(Math.round(p.x), Math.round(p.y)); syncInk(); }
+    return;
+  }
+  if (B.erasing) { e.preventDefault(); eraseAt(pointFromEvent(e)); return; }
+  const d = B.drag;
+  if (!d) return;
+  e.preventDefault();
+  const p = pointFromEvent(e);
+  const dx = p.x - d.start.x; const dy = p.y - d.start.y;
+  if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+  const it = B.items.find((x) => x.id === d.id);
+  if (!it) return;
+  if (d.resize) {
+    const w = Math.max(80, Math.min(BW * 1.5, d.w + dx));
+    d.now = { w, size: it.type === 'text' ? Math.max(14, Math.round((d.size || 40) * (w / d.w))) : undefined };
+    place(d.el, { ...it, x: d.x, y: d.y, w, size: d.now.size ?? it.size });
+  } else {
+    d.now = { x: Math.round(Math.min(BW - 40, Math.max(-it.w + 40, d.x + dx))), y: Math.round(Math.max(0, d.y + dy)) };
+    place(d.el, { ...it, ...d.now });
+  }
+}
+
+async function onUp() {
+  if (!B.id) return;
+  if (B.drawing) {
+    const s = B.drawing;
+    B.drawing = null;
+    if (s.pts.length >= 2) {
+      const r = doc(C.col('strokes'));
+      const data = { boardId: B.id, pts: s.pts, color: s.color, w: s.w, t: Date.now() };
+      B.strokes.push({ id: r.id, ...data });
+      syncInk();
+      pushUndo({ op: 'add', col: 'strokes', id: r.id });
+      await setDoc(r, data);
+      touchBoard();
+    }
+    return;
+  }
+  if (B.erasing) { B.erasing = false; return; }
+  const d = B.drag;
+  if (!d) return;
+  B.drag = null;
+  const it = B.items.find((x) => x.id === d.id);
+  if (!it) return;
+  if (d.moved && d.now) {
+    const clean = Object.fromEntries(Object.entries(d.now).filter(([, v]) => v !== undefined));
+    const before = Object.fromEntries(Object.keys(clean).map((k) => [k, it[k] ?? null]));
+    Object.assign(it, clean);
+    pushUndo({ op: 'upd', col: 'bitems', id: it.id, before });
+    await updateDoc(C.ref('bitems', it.id), clean);
+    touchBoard();
+  } else if (!d.moved && d.wasSel && it.type === 'text') {
+    C.openSheet({ type: 'btext', id: it.id, text: it.text, color: it.color || '#141413' });
+  }
+  syncBoard();
+}
+
+function syncInk() {
+  const ink = document.getElementById('board-ink');
+  if (ink) ink.innerHTML = B.strokes.map(strokeSvg).join('') + (B.drawing ? strokeSvg(B.drawing) : '');
+}
+
+function eraseAt(p) {
+  for (const s of [...B.strokes]) {
+    const r = 16 + s.w / 2;
+    let hit = false;
+    for (let i = 0; i < s.pts.length && !hit; i += 2) {
+      const dx = s.pts[i] - p.x; const dy = s.pts[i + 1] - p.y;
+      if (dx * dx + dy * dy <= r * r) hit = true;
+    }
+    if (hit) {
+      B.strokes = B.strokes.filter((x) => x.id !== s.id);
+      const { id, ...data } = s;
+      pushUndo({ op: 'del', col: 'strokes', id, data });
+      deleteDoc(C.ref('strokes', id));
+      syncInk();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- annulla
+function pushUndo(entry) {
+  B.undo.push(entry);
+  if (B.undo.length > 60) B.undo.shift();
+  renderTools();
+}
+async function undo() {
+  const u = B.undo.pop();
+  renderTools();
+  if (!u) return;
+  if (u.op === 'add') await deleteDoc(C.ref(u.col, u.id));
+  else if (u.op === 'del') await setDoc(C.ref(u.col, u.id), u.data);
+  else if (u.op === 'upd') await updateDoc(C.ref(u.col, u.id), u.before);
+}
+
+// ---------------------------------------------------------------- foto
+async function prepareImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const max = 1600;
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.round(img.naturalWidth * k); const h = Math.round(img.naturalHeight * k);
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    cv.getContext('2d').drawImage(img, 0, 0, w, h);
+    const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.82));
+    return { blob, w, h };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function addPhotos(files, at) {
+  files = files.filter((f) => f && f.type.startsWith('image/'));
+  if (!files.length || !B.id) return;
+  if (!navigator.onLine) { C.toast('Serve internet per aggiungere foto'); return; }
+  const boardId = B.id;
+  C.toast(files.length > 1 ? `Carico ${files.length} foto…` : 'Carico la foto…');
+  const root = document.getElementById('board-root');
+  const r = root.getBoundingClientRect();
+  let cy = at ? at.y : (window.innerHeight / 2 - r.top) / B.scale;
+  let n = 0;
+  for (const f of files) {
+    try {
+      const { blob, w, h } = await prepareImage(f);
+      const token = await C.auth.currentUser.getIdToken();
+      const res = await fetch('/api/img', { method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${token}` }, body: blob });
+      if (!res.ok) throw new Error(`upload ${res.status}`);
+      const { id } = await res.json();
+      const ar = h / w;
+      const bw = ar > 1.3 ? 480 : 640;
+      const ref = doc(C.col('bitems'));
+      const z = Math.max(0, ...B.items.map((x) => x.z || 0)) + 1;
+      const x = at ? Math.round(at.x - bw / 2) : Math.round((BW - bw) / 2 + (n % 3) * 30);
+      const data = { boardId, type: 'photo', imgId: id, ar, w: bw, x: Math.max(0, Math.min(BW - bw, x)), y: Math.max(0, Math.round(cy - (bw * ar) / 2 + n * 30)), z, t: Date.now() };
+      await setDoc(ref, data);
+      if (B.id === boardId) pushUndo({ op: 'add', col: 'bitems', id: ref.id });
+      const b = C.S.boards.find((x2) => x2.id === boardId);
+      await updateDoc(C.ref('boards', boardId), { updatedMs: Date.now(), ...(b && !b.cover ? { cover: id } : {}) });
+      n++;
+    } catch (e) {
+      console.error(e);
+      C.toast('Non sono riuscito a caricare una foto');
+    }
+  }
+  if (n) C.toast(n > 1 ? `${n} foto aggiunte` : 'Foto aggiunta');
+}
+
+// ---------------------------------------------------------------- azioni (chiamate da app.js)
+export async function boardAction(a, v, el) {
+  switch (a) {
+    case 'btool': B.tool = v; B.sel = null; renderTools(); syncBoard(); return true;
+    case 'bcolor': B.color = v; renderTools(); return true;
+    case 'bsize': B.size = Number(v); renderTools(); return true;
+    case 'bphoto': document.getElementById('board-file').click(); return true;
+    case 'bundo': await undo(); return true;
+    case 'bsel-edit': {
+      const it = B.items.find((x) => x.id === B.sel);
+      if (it) C.openSheet({ type: 'btext', id: it.id, text: it.text, color: it.color || '#141413' });
+      return true;
+    }
+    case 'bsel-front': {
+      const it = B.items.find((x) => x.id === B.sel);
+      if (!it) return true;
+      const z = Math.max(0, ...B.items.map((x) => x.z || 0)) + 1;
+      pushUndo({ op: 'upd', col: 'bitems', id: it.id, before: { z: it.z || 0 } });
+      await updateDoc(C.ref('bitems', it.id), { z });
+      return true;
+    }
+    case 'bsel-del': {
+      const it = B.items.find((x) => x.id === B.sel);
+      if (!it) return true;
+      const { id, ...data } = it;
+      B.sel = null;
+      pushUndo({ op: 'del', col: 'bitems', id, data });
+      await deleteDoc(C.ref('bitems', id));
+      if (it.type === 'photo') {
+        const b = board();
+        if (b && b.cover === it.imgId) {
+          const other = B.items.find((x) => x.type === 'photo' && x.id !== id);
+          await updateDoc(C.ref('boards', b.id), { cover: other ? other.imgId : null });
+        }
+      }
+      return true;
+    }
+    default: return false;
+  }
+}
+
+export async function saveText(s, text, color) {
+  if (s.id) {
+    const it = B.items.find((x) => x.id === s.id);
+    if (!text.trim()) {
+      if (it) { const { id, ...data } = it; pushUndo({ op: 'del', col: 'bitems', id, data }); }
+      await deleteDoc(C.ref('bitems', s.id));
+      return;
+    }
+    if (it) pushUndo({ op: 'upd', col: 'bitems', id: it.id, before: { text: it.text, color: it.color || '#141413' } });
+    await updateDoc(C.ref('bitems', s.id), { text, color });
+  } else {
+    if (!text.trim()) return;
+    const ref = doc(C.col('bitems'));
+    await setDoc(ref, { boardId: B.id, type: 'text', text, color, size: 56, w: 600, x: Math.round(Math.min(BW - 200, s.x)), y: Math.round(s.y), z: 0, t: Date.now() });
+    pushUndo({ op: 'add', col: 'bitems', id: ref.id });
+  }
+  touchBoard();
+}
+
+export async function deleteText(id) {
+  const it = B.items.find((x) => x.id === id);
+  if (it) { const { id: _, ...data } = it; pushUndo({ op: 'del', col: 'bitems', id, data }); }
+  await deleteDoc(C.ref('bitems', id));
+}
+
+export async function deleteBoard(id) {
+  const items = (await getDocs(query(C.col('bitems'), where('boardId', '==', id)))).docs;
+  const strokes = (await getDocs(query(C.col('strokes'), where('boardId', '==', id)))).docs;
+  const imgs = items.map((d) => d.data().imgId).filter(Boolean);
+  const all = [...items, ...strokes].map((d) => d.ref);
+  for (let i = 0; i < all.length; i += 400) {
+    const b = writeBatch(C.db);
+    all.slice(i, i + 400).forEach((r) => b.delete(r));
+    await b.commit();
+  }
+  await deleteDoc(C.ref('boards', id));
+  if (imgs.length) C.api('/api/img/delete', { ids: imgs }).catch(() => {});
+}
+
+export async function createBoard(name, bg) {
+  const ref = doc(C.col('boards'));
+  await setDoc(ref, { name, bg, cover: null, updatedMs: Date.now(), createdAt: serverTimestamp() });
+  return ref.id;
+}
