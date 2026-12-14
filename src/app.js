@@ -784,7 +784,11 @@ function renderSheet() {
       <button class="btn ghost" data-a="close">Chiudi</button>
     </div>`;
   }
-  $sheet.innerHTML = `<div class="overlay" data-a="overlay">${body}</div>`;
+  // se il foglio è già aperto lo aggiorno senza rifare l'animazione (niente scatti)
+  const prev = $sheet.querySelector('.panel');
+  const top = prev ? prev.scrollTop : 0;
+  $sheet.innerHTML = `<div class="overlay${prev ? ' still' : ''}" data-a="overlay">${body}</div>`;
+  if (prev) { const p = $sheet.querySelector('.panel'); if (p) p.scrollTop = top; }
 }
 
 function openSheet(s) {

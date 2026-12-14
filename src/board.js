@@ -13,7 +13,7 @@ export function initBoard(ctx) { C = ctx; }
 const B = {
   id: null, items: [], strokes: [], unsub: [], tool: 'move', color: '#141413', size: 9,
   sel: null, undo: [], scale: 1, els: new Map(), drawing: null, drag: null, erasing: false, bound: false, uploading: 0,
-  free: false, view: { tx: 0, ty: 0, z: 1 }, ptrs: new Map(), pinch: null, pan: null,
+  free: false, view: { tx: 0, ty: 0, z: 1 }, ptrs: new Map(), pinch: null, pan: null, ipinch: null,
 };
 export const boardState = B;
 
@@ -86,7 +86,7 @@ export function mountBoard() {
   }
   B.els = new Map();
   B.free = isFree();
-  B.ptrs = new Map(); B.pinch = null; B.pan = null;
+  B.ptrs = new Map(); B.pinch = null; B.pan = null; B.ipinch = null;
   const root = document.getElementById('board-root');
   const surface = document.getElementById('board-vp') || root;
   if (B.free) {
@@ -213,7 +213,7 @@ function renderTools() {
       <span class="sep"></span>
       ${PEN_SIZES.map(([w, l]) => `<button data-a="bsize" data-v="${w}" class="size ${B.size === w ? 'on' : ''}" aria-label="Tratto ${l}" aria-pressed="${B.size === w}"><i style="width:${Math.min(w, 18) + 2}px;height:${Math.min(w, 18) + 2}px"></i></button>`).join('')}
     </div>` : ''}
-    ${B.tool === 'move' ? `<p class="tool-hint">${B.free ? 'Trascina lo sfondo per muoverti · due dita per lo zoom' : 'Trascina foto e scritte per spostarle, l’angolo per ingrandirle.'}</p>` : ''}
+    ${B.tool === 'move' ? `<p class="tool-hint">${B.free ? 'Trascina lo sfondo per muoverti · due dita sulla foto per ingrandirla' : 'Trascina foto e scritte per spostarle · due dita sopra per ingrandirle'}</p>` : ''}
     ${B.tool === 'text' ? '<p class="tool-hint">Tocca un punto della bacheca per scrivere lì.</p>' : ''}
     ${B.tool === 'eraser' ? '<p class="tool-hint">Passa il dito sui disegni da cancellare.</p>' : ''}
     <div class="tool-row">
@@ -307,12 +307,32 @@ function startPinch() {
   syncInk();
 }
 
+// due dita su una foto o una scritta: la ingrandisco o la rimpicciolisco
+function startItemPinch(id) {
+  const it = B.items.find((x) => x.id === id);
+  const el = B.els.get(id);
+  if (!it || !el) return false;
+  if (B.drag) { place(B.drag.el, it); B.drag = null; }
+  const [a, b] = [...B.ptrs.values()];
+  const h = it.type === 'photo' ? it.w * (it.ar || 1) : 0;
+  B.ipinch = { id, el, d: Math.hypot(a.x - b.x, a.y - b.y) || 1, w: it.w, size: it.size || 40, cx: it.x + it.w / 2, cy: it.y + h / 2, y: it.y };
+  B.sel = id; syncBoard(); grab(true);
+  return true;
+}
+const ptOf = (e) => (B.free ? vpPoint(e) : { x: e.clientX, y: e.clientY });
+// mentre tengo il dito su un oggetto blocco lo scorrimento della pagina, così il secondo dito funziona
+function grab(on) { const surf = document.getElementById('board-vp') || document.getElementById('board-root'); if (surf) surf.classList.toggle('grab', on); }
+
 function onDown(e) {
   if (e.button > 0) return;
   if (e.target.closest('.zoom-ctl')) return;
-  if (B.free) {
-    B.ptrs.set(e.pointerId, vpPoint(e));
-    if (B.ptrs.size >= 2) { e.preventDefault(); startPinch(); return; }
+  B.ptrs.set(e.pointerId, ptOf(e));
+  if (B.ptrs.size >= 2) {
+    if (B.ipinch) return;
+    const target = B.tool === 'move' && B.drag && B.drag.id;
+    if (target && startItemPinch(target)) { e.preventDefault(); return; }
+    if (B.free) { e.preventDefault(); startPinch(); return; }
+    return;
   }
   const p = pointFromEvent(e);
   const itemEl = e.target.closest('.bitem');
@@ -353,7 +373,7 @@ function onDown(e) {
     id: it.id, el: itemEl, start: p, x: it.x, y: it.y, w: it.w, size: it.size, moved: false, wasSel,
     resize: !!e.target.closest('.handle'),
   };
-  syncBoard();
+  syncBoard(); grab(true);
 }
 
 const isNight = () => (board() && board().bg === 'notte');
@@ -361,9 +381,26 @@ const isFree = (b) => (b || board() || {}).bg === 'libero';
 
 function onMove(e) {
   if (!B.id) return;
-  if (B.free && B.ptrs.has(e.pointerId)) {
-    B.ptrs.set(e.pointerId, vpPoint(e));
-    if (B.pinch && B.ptrs.size >= 2) {
+  if (B.ptrs.has(e.pointerId)) {
+    B.ptrs.set(e.pointerId, ptOf(e));
+    if (B.ipinch) {
+      e.preventDefault();
+      if (B.ptrs.size < 2) return;
+      const [a, b] = [...B.ptrs.values()];
+      const q = B.ipinch; const it = B.items.find((x) => x.id === q.id);
+      if (!it) return;
+      const k = (Math.hypot(a.x - b.x, a.y - b.y) || 1) / q.d;
+      const w = Math.max(60, Math.min(B.free ? 20000 : BW * 1.5, q.w * k));
+      const kk = w / q.w;
+      const now = { w: Math.round(w), x: Math.round(q.cx - w / 2) };
+      if (it.type === 'photo') now.y = Math.round(q.cy - (w * (it.ar || 1)) / 2);
+      else { now.size = Math.max(14, Math.round(q.size * kk)); now.y = q.y; }
+      if (!B.free) now.y = Math.max(0, now.y);
+      q.now = now;
+      place(q.el, { ...it, ...now });
+      return;
+    }
+    if (B.free && B.pinch && B.ptrs.size >= 2) {
       e.preventDefault();
       const [a, b] = [...B.ptrs.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
@@ -415,6 +452,21 @@ async function onUp(e) {
   if (!B.id) return;
   if (e && B.ptrs.has(e.pointerId)) {
     B.ptrs.delete(e.pointerId);
+    if (B.ipinch) {
+      if (B.ptrs.size >= 2) return;
+      const q = B.ipinch; B.ipinch = null;
+      const it = B.items.find((x) => x.id === q.id);
+      if (it && q.now) {
+        const before = Object.fromEntries(Object.keys(q.now).map((k) => [k, it[k] ?? null]));
+        Object.assign(it, q.now);
+        pushUndo({ op: 'upd', col: 'bitems', id: it.id, before });
+        syncBoard();
+        await updateDoc(C.ref('bitems', it.id), q.now);
+        touchBoard();
+      }
+      return;
+    }
+    if (B.ptrs.size === 0) grab(false);
     if (B.pinch) { if (B.ptrs.size < 2) B.pinch = null; return; }
   }
   if (B.pan) { B.pan = null; return; }
