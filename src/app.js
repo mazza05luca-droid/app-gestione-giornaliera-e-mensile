@@ -222,7 +222,7 @@ async function syncNow(force) {
   const payload = {
     tasks: S.tasks.map((t) => ({ id: t.id, title: t.title, day: t.day, kind: t.kind, time: t.time || '', question: t.question || '', done: !!t.done })),
     period: (S.meta && S.meta.period) || null,
-    diaryDate: d && (d.pos || d.neg) ? today() : null,
+    diaryDate: d && (d.pos || d.neg || d.extra) ? today() : null,
   };
   const key = `wild-sync-${S.user.uid}`;
   const sig = JSON.stringify(payload);
@@ -431,7 +431,7 @@ function viewBonus() {
 function viewDiario() {
   const date = ui.diaryDate;
   const cur = S.diary[date] || {};
-  const entries = Object.values(S.diary).filter((d) => (d.pos || d.neg) && d.id !== date).sort((a, b) => b.id.localeCompare(a.id)).slice(0, 60);
+  const entries = Object.values(S.diary).filter((d) => (d.pos || d.neg || d.extra) && d.id !== date).sort((a, b) => b.id.localeCompare(a.id)).slice(0, 60);
   return `
   <header><p class="eyebrow">Com'è andata</p><h1>Diario</h1></header>
   <form class="card" data-f="diary">
@@ -441,6 +441,7 @@ function viewDiario() {
     </div>
     <div><label class="lbl pos" for="d-pos">+ Positivo</label><textarea class="field" id="d-pos" name="pos" rows="3" placeholder="Cosa è andato bene?">${esc(cur.pos || '')}</textarea></div>
     <div><label class="lbl neg" for="d-neg">− Negativo</label><textarea class="field" id="d-neg" name="neg" rows="3" placeholder="Cosa è andato storto o non hai fatto?">${esc(cur.neg || '')}</textarea></div>
+    <div><label class="lbl plus" for="d-extra">★ Cose in più che ho fatto</label><textarea class="field" id="d-extra" name="extra" rows="3" placeholder="Cosa hai fatto in più rispetto a quello che avevi previsto?">${esc(cur.extra || '')}</textarea></div>
     <button class="btn" type="submit">Salva</button>
   </form>
   <section class="section">
@@ -449,6 +450,7 @@ function viewDiario() {
       <span class="eyebrow" style="letter-spacing:0;text-transform:none">${esc(dateLabel(d.id))}</span>
       ${d.pos ? `<p><b class="pos">+ </b>${esc(d.pos)}</p>` : ''}
       ${d.neg ? `<p><b class="neg">− </b>${esc(d.neg)}</p>` : ''}
+      ${d.extra ? `<p><b class="plus">★ </b>${esc(d.extra)}</p>` : ''}
     </button>`).join('') : '<p class="empty">Le tue giornate appariranno qui.</p>'}
   </section>`;
 }
@@ -616,7 +618,7 @@ function computeRecap(m) {
   const skipped = list.filter((a) => a.n - a.d > 0 && a.n >= 2).sort((a, b) => (b.n - b.d) - (a.n - a.d) || a.d / a.n - b.d / b.n).slice(0, 4);
   const perfect = list.filter((a) => a.n >= 2 && a.d === a.n).sort((a, b) => b.n - a.n).slice(0, 4);
   const goals = S.goals.filter((g) => g.month === m);
-  const diary = Object.values(S.diary).filter((d) => d.id.slice(0, 7) === m && (d.pos || d.neg)).sort((a, b) => a.id.localeCompare(b.id));
+  const diary = Object.values(S.diary).filter((d) => d.id.slice(0, 7) === m && (d.pos || d.neg || d.extra)).sort((a, b) => a.id.localeCompare(b.id));
   const best = wk.length > 1 ? wk.reduce((a, b) => (b.p > a.p ? b : a)) : null;
   const worst = wk.length > 1 ? wk.reduce((a, b) => (b.p < a.p ? b : a)) : null;
   return { weeks: wk, total: pct(allDone, all), topP: pct(topDone, topN), restP: pct(restDone, restN), hasTasks: all > 0, skipped, perfect, goals, diary, best, worst,
@@ -639,6 +641,7 @@ function viewRecap() {
   if (missed.length) bad.push(`Obiettivi mancati: ${missed.map((g) => g.title).join(', ')}.`);
   const posDays = r.diary.filter((d) => d.pos);
   const negDays = r.diary.filter((d) => d.neg);
+  const extraDays = r.diary.filter((d) => d.extra);
   const short = (iso) => `${Number(iso.slice(8, 10))}/${Number(iso.slice(5, 7))}`;
   return `
   <header>
@@ -663,6 +666,9 @@ function viewRecap() {
     ${posDays.length ? `<ul class="list">${posDays.map((d) => `<li><b>${short(d.id)}</b> ${esc(d.pos)}</li>`).join('')}</ul>` : ''}
     ${!good.length && !posDays.length ? '<p class="hint">Ancora niente: scrivi il diario ogni sera e qui troverai tutto.</p>' : ''}
   </div>
+  ${extraDays.length ? `<div class="card amber"><span class="eyebrow plus">★ Cose in più che hai fatto</span>
+    <ul class="list">${extraDays.map((d) => `<li><b>${short(d.id)}</b> ${esc(d.extra)}</li>`).join('')}</ul>
+  </div>` : ''}
   <div class="card coral"><span class="eyebrow neg">− Cosa migliorare</span>
     ${bad.length ? `<ul class="list">${bad.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
     ${negDays.length ? `<ul class="list">${negDays.map((d) => `<li><b>${short(d.id)}</b> ${esc(d.neg)}</li>`).join('')}</ul>` : ''}
@@ -982,7 +988,7 @@ document.addEventListener('submit', async (ev) => {
   }
   if (kind === 'diary') {
     const date = f.date.value || today();
-    await setDoc(ref('diary', date), { pos: f.pos.value.trim(), neg: f.neg.value.trim(), updatedAt: serverTimestamp() }, { merge: true });
+    await setDoc(ref('diary', date), { pos: f.pos.value.trim(), neg: f.neg.value.trim(), extra: f.extra.value.trim(), updatedAt: serverTimestamp() }, { merge: true });
     document.activeElement && document.activeElement.blur();
     toast('Diario salvato');
     return;

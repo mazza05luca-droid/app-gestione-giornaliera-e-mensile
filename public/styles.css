@@ -101,7 +101,7 @@ textarea.field { resize: none; line-height: 1.45; min-height: 76px; }
 .card.green { border-color: rgba(110,220,190,.35); }
 .card.coral { border-color: rgba(244,152,124,.35); }
 .chip { align-self: flex-start; font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 999px; background: rgba(245,181,68,.14); color: var(--amber); border: none; }
-.pos { color: var(--green); } .neg { color: var(--coral); }
+.pos { color: var(--green); } .neg { color: var(--coral); } .plus { color: var(--amber); }
 .entry p { margin: 0; font-size: 14px; line-height: 1.45; white-space: pre-wrap; }
 .entry { text-align: left; width: 100%; color: inherit; }
 
