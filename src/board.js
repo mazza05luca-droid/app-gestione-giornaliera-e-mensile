@@ -73,7 +73,7 @@ export function mountBoard() {
   if (B.id !== id) {
     leaveBoard();
     B.id = id;
-    B.items = []; B.strokes = []; B.undo = []; B.sel = null; B.tool = 'move';
+    B.items = []; B.strokes = []; B.undo = []; B.sel = null; B.tool = 'nav';
     B.color = (board() && board().bg === 'notte') ? '#FFFFFF' : '#141413';
     B.unsub.push(onSnapshot(query(C.col('bitems'), where('boardId', '==', id)), (snap) => {
       B.items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -163,7 +163,8 @@ export function syncBoard() {
   }
   const surf = document.getElementById('board-vp') || root;
   surf.classList.toggle('tool-move', B.tool === 'move');
-  surf.classList.toggle('tool-draw', B.tool !== 'move');
+  surf.classList.toggle('tool-nav', B.tool === 'nav');
+  surf.classList.toggle('tool-draw', B.tool !== 'move' && B.tool !== 'nav');
   const seen = new Set();
   for (const it of B.items) {
     seen.add(it.id);
@@ -213,10 +214,12 @@ function renderTools() {
       <span class="sep"></span>
       ${PEN_SIZES.map(([w, l]) => `<button data-a="bsize" data-v="${w}" class="size ${B.size === w ? 'on' : ''}" aria-label="Tratto ${l}" aria-pressed="${B.size === w}"><i style="width:${Math.min(w, 18) + 2}px;height:${Math.min(w, 18) + 2}px"></i></button>`).join('')}
     </div>` : ''}
+    ${B.tool === 'nav' ? `<p class="tool-hint">${B.free ? 'Trascina per muoverti · due dita per lo zoom · niente si sposta' : 'Scorri il foglio liberamente: foto e scritte restano ferme'}</p>` : ''}
     ${B.tool === 'move' ? `<p class="tool-hint">${B.free ? 'Trascina lo sfondo per muoverti · due dita sulla foto per ingrandirla' : 'Trascina foto e scritte per spostarle · due dita sopra per ingrandirle'}</p>` : ''}
     ${B.tool === 'text' ? '<p class="tool-hint">Tocca un punto della bacheca per scrivere lì.</p>' : ''}
     ${B.tool === 'eraser' ? '<p class="tool-hint">Passa il dito sui disegni da cancellare.</p>' : ''}
     <div class="tool-row">
+      ${tool('nav', 'Naviga', ICON.palm)}
       ${tool('move', 'Sposta', ICON.hand)}
       ${tool('pen', 'Penna', ICON.pen)}
       ${tool('eraser', 'Gomma', ICON.eraser)}
@@ -356,6 +359,12 @@ function onDown(e) {
       if (it) C.openSheet({ type: 'btext', id: it.id, text: it.text, color: it.color || B.color });
       else C.openSheet({ type: 'btext', id: null, x: B.free ? p.x - 20 : Math.max(0, p.x - 20), y: B.free ? p.y - 20 : Math.max(0, p.y - 20), text: '', color: B.color === '#FFFFFF' && !isNight() ? '#141413' : B.color });
     }, 0);
+    return;
+  }
+  // Naviga: mi muovo soltanto, senza toccare foto e scritte
+  if (B.tool === 'nav') {
+    if (B.sel) { B.sel = null; syncBoard(); }
+    if (B.free) { e.preventDefault(); const v = vpPoint(e); B.pan = { x: v.x, y: v.y, tx: B.view.tx, ty: B.view.ty }; }
     return;
   }
   // Sposta
