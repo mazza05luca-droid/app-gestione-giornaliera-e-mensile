@@ -93,15 +93,15 @@ function viewEpisode() {
         <button class="check square ${s.done ? 'on' : ''}" data-a="v-shot" data-v="${k}" aria-label="Girata: ${esc(s.text)}" aria-pressed="${!!s.done}"><span>${ICON.check}</span></button>
         <span class="shot-n">${k + 1}</span>
         <label class="sr" for="v-shot-${k}">Ripresa ${k + 1}</label>
-        <input class="shot-text" id="v-shot-${k}" data-vsave="shot:${e.id}:${k}:text" value="${esc(s.text)}" maxlength="200" autocomplete="off">
+        <textarea class="shot-text grow" id="v-shot-${k}" data-vsave="shot:${e.id}:${k}:text" rows="1" maxlength="200" autocomplete="off">${esc(s.text)}</textarea>
         <button class="icon-btn shot-del" data-a="v-shot-del" data-v="${k}" aria-label="Togli ripresa: ${esc(s.text)}">✕</button>
       </div>
       <label class="sr" for="v-say-${k}">Cosa dire nella ripresa ${k + 1}</label>
-      <textarea class="field vtext shot-say" id="v-say-${k}" data-vsave="shot:${e.id}:${k}:say" rows="2" placeholder="Cosa dico in questa ripresa…">${esc(s.say || '')}</textarea>
+      <textarea class="field vtext shot-say grow" id="v-say-${k}" data-vsave="shot:${e.id}:${k}:say" rows="2" placeholder="Cosa dico in questa ripresa…">${esc(s.say || '')}</textarea>
     </div>`).join('')}
     <form class="row" data-f="vshot" style="margin-top:4px">
       <label class="sr" for="v-shot">Nuova ripresa</label>
-      <input class="field grow" id="v-shot" name="text" maxlength="200" autocomplete="off" placeholder="Nuova ripresa, es. Primo piano alla porta">
+      <input class="field grow" id="v-shot" name="text" maxlength="200" autocomplete="off" placeholder="Nuova ripresa…">
       <button class="btn" type="submit" style="width:auto;padding:0 18px">Aggiungi</button>
     </form>
   </div>
@@ -115,6 +115,19 @@ function viewEpisode() {
     ${next ? `<button class="btn ghost grow" data-a="v-ep" data-id="${next.id}">Episodio ${next.n} →</button>` : '<span class="grow"></span>'}
   </div>` : ''}`;
 }
+
+// I riquadri si allungano da soli per far leggere tutto il testo.
+function grow(el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight + 2}px`; }
+export function growAll() { document.querySelectorAll('textarea.grow').forEach(grow); }
+document.addEventListener('input', (ev) => { if (ev.target.classList && ev.target.classList.contains('grow')) grow(ev.target); });
+// Invio nel nome della ripresa: passo al testo di quella ripresa (niente a capo nel nome)
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Enter' || !ev.target.classList || !ev.target.classList.contains('shot-text')) return;
+  ev.preventDefault();
+  const say = document.getElementById(ev.target.id.replace('v-shot-', 'v-say-'));
+  if (say) say.focus();
+});
+window.addEventListener('resize', () => growAll());
 
 export function viewVideo() {
   if (C.ui.vep) return viewEpisode();

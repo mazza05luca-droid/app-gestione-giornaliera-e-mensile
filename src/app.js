@@ -14,7 +14,7 @@ import {
   initBoard, viewBoards, viewBoardShell, mountBoard, leaveBoard, syncBoard, boardState, boardAction,
   saveText, deleteText, deleteBoard, createBoard, PEN_COLORS,
 } from './board.js';
-import { initVideo, viewVideo, videoAction, videoSheet, videoSubmit, flushVideo, typingVideo } from './video.js';
+import { initVideo, viewVideo, videoAction, videoSheet, videoSubmit, flushVideo, typingVideo, growAll } from './video.js';
 
 // ---------------------------------------------------------------- utilità
 const $app = document.getElementById('app');
@@ -316,6 +316,7 @@ function render() {
     const views = { oggi: viewOggi, settimana: viewSettimana, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders, bacheche: ui.board ? viewBoardShell : viewBoards, video: viewVideo };
     $app.innerHTML = (ui.recap || ui.folder || ui.board || (ui.tab === 'video' && ui.vproj) ? '' : subnav()) + views[ui.tab]();
     if (inBoard) mountBoard(); else if (boardState.id) leaveBoard();
+    if (ui.tab === 'video') growAll();
     renderAsk();
   }
   if (keep) {

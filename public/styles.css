@@ -229,12 +229,12 @@ textarea.vtext.script { min-height: 220px; }
 input.ep-title { font-family: 'Space Grotesk'; font-size: 22px; font-weight: 600; height: 54px; margin-top: 6px; }
 .shot-del { width: 36px; height: 36px; border: none; background: none; font-size: 14px; }
 .shot { display: flex; flex-direction: column; gap: 6px; padding: 10px 0 12px; border-bottom: 1px solid rgba(255,255,255,.08); }
-.shot-head { display: flex; align-items: center; gap: 2px; }
+.shot-head { display: flex; align-items: flex-start; gap: 2px; }
 .shot-head .check { width: 40px; height: 40px; }
-.shot-n { font-size: 12px; font-weight: 700; color: var(--amber); min-width: 18px; }
-input.shot-text { flex: 1; min-width: 0; border: none; background: none; color: var(--text); font: inherit; font-size: 16px; font-weight: 600; padding: 8px 4px; border-radius: 8px; }
-input.shot-text:focus { outline: none; background: rgba(255,255,255,.06); }
-textarea.shot-say { min-height: 64px; margin-left: 40px; width: calc(100% - 40px); }
-.shot.done input.shot-text { text-decoration: line-through; color: var(--muted); }
+.shot-n { padding-top: 11px; font-size: 12px; font-weight: 700; color: var(--amber); min-width: 18px; }
+textarea.shot-text { flex: 1; min-width: 0; border: none; background: none; color: var(--text); font: inherit; font-size: 16px; font-weight: 600; line-height: 1.35; padding: 8px 4px; border-radius: 8px; resize: none; overflow: hidden; display: block; }
+textarea.shot-text:focus { outline: none; background: rgba(255,255,255,.06); }
+textarea.shot-say { min-height: 64px; overflow: hidden; resize: none; margin-left: 40px; width: calc(100% - 40px); }
+.shot.done textarea.shot-text { color: var(--muted); }
 .shot.done textarea.shot-say { opacity: .6; }
 .ep-row.done { opacity: .7; }
