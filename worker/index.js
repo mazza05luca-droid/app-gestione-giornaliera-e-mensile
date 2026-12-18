@@ -81,11 +81,12 @@ function vapid(env) {
   return { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY };
 }
 
-async function pushAll(env, uid, user, message, subject) {
+async function pushAll(env, uid, user, message, subject, log) {
   let changed = false;
   for (const sub of [...user.subs]) {
     try {
       const status = await sendPush(sub, message, vapid(env), subject);
+      if (log) log.push({ t: new Date().toISOString(), tag: message.tag, status });
       if (status === 404 || status === 410) {
         user.subs = user.subs.filter((s) => s.endpoint !== sub.endpoint);
         changed = true;
@@ -192,7 +193,13 @@ export default {
     for (const uid of index) {
       const user = await getUser(env, uid);
       if (!user.subs.length) continue;
-      for (const msg of messagesFor(user, when)) await pushAll(env, uid, user, msg, subject);
+      const msgs = messagesFor(user, when);
+      if (!msgs.length) continue;
+      // registro degli invii (ultimi 60), per capire cosa è partito e quando
+      const log = [];
+      for (const msg of msgs) await pushAll(env, uid, user, msg, subject, log);
+      const old = (await env.WILD_KV.get(`sendlog:${uid}`, 'json')) || [];
+      await env.WILD_KV.put(`sendlog:${uid}`, JSON.stringify([...old, ...log].slice(-60)));
     }
   },
 };
