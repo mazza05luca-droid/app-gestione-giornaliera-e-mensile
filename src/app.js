@@ -14,6 +14,7 @@ import {
   initBoard, viewBoards, viewBoardShell, mountBoard, leaveBoard, syncBoard, boardState, boardAction,
   saveText, deleteText, deleteBoard, createBoard, PEN_COLORS,
 } from './board.js';
+import { initVideo, viewVideo, videoAction, videoSheet, videoSubmit, flushVideo, typingVideo } from './video.js';
 
 // ---------------------------------------------------------------- utilità
 const $app = document.getElementById('app');
@@ -70,7 +71,7 @@ const SECTIONS = {
   giornata: { label: 'Giornata', icon: 'oggi', tabs: [['oggi', 'Oggi'], ['settimana', 'Settimana'], ['bonus', 'Bonus']] },
   bilancio: { label: 'Bilancio', icon: 'mese', tabs: [['diario', 'Diario'], ['mese', 'Mese']] },
   note: { label: 'Note', icon: 'note', tabs: [['note', 'Note']] },
-  ispira: { label: 'Ispirazioni', icon: 'image', tabs: [['bacheche', 'Bacheche']] },
+  ispira: { label: 'Ispirazioni', icon: 'image', tabs: [['bacheche', 'Bacheche'], ['video', 'Video']] },
 };
 const sectionOf = (tab) => Object.keys(SECTIONS).find((k) => SECTIONS[k].tabs.some(([t]) => t === tab)) || 'giornata';
 const lastTab = { giornata: 'oggi', bilancio: 'diario', note: 'note', ispira: 'bacheche' };
@@ -99,10 +100,10 @@ const params = new URLSearchParams(location.search);
 const S = {
   user: null,
   loaded: {},
-  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [], boards: [],
+  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [], boards: [], vprojects: [], episodes: [],
 };
 const ui = {
-  tab: ['oggi', 'settimana', 'bonus', 'diario', 'mese', 'note', 'bacheche'].includes(params.get('tab')) ? params.get('tab') : 'oggi',
+  tab: ['oggi', 'settimana', 'bonus', 'diario', 'mese', 'note', 'bacheche', 'video'].includes(params.get('tab')) ? params.get('tab') : 'oggi',
   day: romeParts().day,
   diaryDate: today(),
   month: thisMonth(),
@@ -110,6 +111,8 @@ const ui = {
   folder: null, // cartella delle note aperta
   note: null, // nota aperta ('new' = nuova, non ancora salvata)
   board: null, // bacheca aperta
+  vproj: null, // idea video aperta
+  vep: null, // episodio aperto
   ask: params.get('ask'),
   sheet: null,
   login: { mode: 'in', err: '' },
@@ -140,6 +143,8 @@ onAuthStateChanged(auth, (user) => {
   listen('folders', (rows) => { S.folders = rows; });
   listen('notes', (rows) => { S.notes = rows; });
   listen('boards', (rows) => { S.boards = rows; });
+  listen('vprojects', (rows) => { S.vprojects = rows; });
+  listen('episodes', (rows) => { S.episodes = rows; });
   unsub.push(onSnapshot(ref('meta', 'state'), (snap) => {
     S.meta = snap.exists() ? snap.data() : {};
     S.loaded.meta = true;
@@ -278,6 +283,7 @@ function scheduleRender() {
 function render() {
   // Mentre scrivi una nota non ridisegno la pagina (la tastiera resta ferma).
   if (S.user && ui.tab === 'note' && ui.note && document.activeElement && document.activeElement.id === 'note-text') return;
+  if (S.user && ui.tab === 'video' && typingVideo()) return;
   // Conserva quello che stai scrivendo se la pagina si aggiorna.
   const a = document.activeElement;
   const keep = a && a.id && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') ? { id: a.id, v: a.value, s: a.selectionStart, e: a.selectionEnd } : null;
@@ -307,8 +313,8 @@ function render() {
     const cur = sectionOf(ui.tab);
     $tabs.innerHTML = Object.entries(SECTIONS).map(([k, sec]) =>
       `<button data-a="section" data-v="${k}" class="${cur === k ? 'on' : ''}" ${cur === k ? 'aria-current="page"' : ''}>${ICON[sec.icon]}${sec.label}</button>`).join('');
-    const views = { oggi: viewOggi, settimana: viewSettimana, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders, bacheche: ui.board ? viewBoardShell : viewBoards };
-    $app.innerHTML = (ui.recap || ui.folder || ui.board ? '' : subnav()) + views[ui.tab]();
+    const views = { oggi: viewOggi, settimana: viewSettimana, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders, bacheche: ui.board ? viewBoardShell : viewBoards, video: viewVideo };
+    $app.innerHTML = (ui.recap || ui.folder || ui.board || (ui.tab === 'video' && ui.vproj) ? '' : subnav()) + views[ui.tab]();
     if (inBoard) mountBoard(); else if (boardState.id) leaveBoard();
     renderAsk();
   }
@@ -693,7 +699,7 @@ function renderAsk() {
 function renderSheet() {
   const s = ui.sheet;
   if (!s) { $sheet.innerHTML = ''; return; }
-  let body = '';
+  let body = videoSheet(s) || '';
   if (s.type === 'task') {
     const t = s.id ? S.tasks.find((x) => x.id === s.id) : null;
     const days = s.days;
@@ -807,12 +813,12 @@ document.addEventListener('click', async (ev) => {
   const v = el.dataset.v;
   if (a === 'overlay') { if (ev.target === el && Date.now() - (ui.sheetAt || 0) > 450) closeSheet(); return; }
   switch (a) {
-    case 'tab': await flushNote(); ui.note = null; ui.recap = null; if (v === 'settimana' && ui.tab !== 'settimana') ui.day = weekDates().includes(today()) ? romeParts().day : 0; ui.tab = v; lastTab[sectionOf(v)] = v; render(); scrollTo(0, 0); break;
+    case 'tab': await flushNote(); await flushVideo(); ui.note = null; ui.recap = null; if (v === 'settimana' && ui.tab !== 'settimana') ui.day = weekDates().includes(today()) ? romeParts().day : 0; ui.tab = v; lastTab[sectionOf(v)] = v; render(); scrollTo(0, 0); break;
     case 'section': {
-      await flushNote();
+      await flushNote(); await flushVideo();
       const same = sectionOf(ui.tab) === v;
       ui.note = null; ui.recap = null;
-      if (same) { ui.folder = null; ui.tab = SECTIONS[v].tabs[0][0]; } else ui.tab = lastTab[v];
+      if (same) { ui.folder = null; ui.vproj = null; ui.vep = null; ui.tab = SECTIONS[v].tabs[0][0]; } else ui.tab = lastTab[v];
       lastTab[v] = ui.tab;
       render(); scrollTo(0, 0);
       break;
@@ -930,7 +936,7 @@ document.addEventListener('click', async (ev) => {
     }
     case 'btext-color': { const f = $sheet.querySelector('form[data-f="btext"]'); if (f) ui.sheet.text = f.text.value; ui.sheet.color = v; renderSheet(); break; }
     case 'btext-del': { const tid = ui.sheet.id; closeSheet(); await deleteText(tid); break; }
-    default: await boardAction(a, v, el); break;
+    default: if (!(await videoAction(a, v, el))) await boardAction(a, v, el); break;
   }
 });
 
@@ -967,6 +973,7 @@ document.addEventListener('submit', async (ev) => {
   const kind = f.dataset.f;
   if (!kind) return;
   ev.preventDefault();
+  if (await videoSubmit(kind, f)) return;
   if (kind === 'login') {
     const email = f.email.value.trim();
     const pw = f.password.value;
@@ -1055,7 +1062,7 @@ document.addEventListener('submit', async (ev) => {
 });
 
 function exportBackup() {
-  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks, folders: S.folders, notes: S.notes, boards: S.boards };
+  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks, folders: S.folders, notes: S.notes, boards: S.boards, vprojects: S.vprojects, episodes: S.episodes };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1065,6 +1072,7 @@ function exportBackup() {
 }
 
 initBoard({ S, ui, col, ref, db, auth, toast, openSheet, esc, ICON, api });
+initVideo({ S, ui, col, ref, db, toast, openSheet, closeSheet, esc, ICON, render, scheduleRender });
 
 // ---------------------------------------------------------------- service worker
 if ('serviceWorker' in navigator) {
@@ -1091,7 +1099,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
   if (S.user && hiddenAt && Date.now() - hiddenAt > 30 * 60_000 && !ui.ask && !ui.sheet) {
     // Riaprendo l'app dopo un po': si riparte dalla giornata di oggi.
-    ui.tab = 'oggi'; ui.recap = null; ui.note = null; ui.folder = null; ui.board = null; lastTab.giornata = 'oggi';
+    ui.tab = 'oggi'; ui.recap = null; ui.note = null; ui.folder = null; ui.board = null; ui.vproj = null; ui.vep = null; lastTab.giornata = 'oggi';
     scrollTo(0, 0);
   }
   if (document.visibilityState === 'visible' && S.user) {

@@ -221,3 +221,12 @@ body.in-free #app { padding-bottom: 0; }
 .free-vp .bitem .handle { transform: scale(var(--hs, 1)); }
 .zoom-ctl { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; gap: 6px; z-index: 5; }
 .zoom-ctl button { width: 44px; height: 44px; border-radius: 12px; border: 1px solid rgba(0,0,0,.12); background: rgba(10,15,31,.85); color: var(--text); font-size: 22px; font-weight: 600; }
+
+/* Video */
+.card > label.eyebrow { display: block; }
+textarea.vtext { min-height: 110px; resize: vertical; line-height: 1.5; }
+textarea.vtext.script { min-height: 220px; }
+input.ep-title { font-family: 'Space Grotesk'; font-size: 22px; font-weight: 600; height: 54px; margin-top: 6px; }
+.shot-del { width: 36px; height: 36px; border: none; background: none; font-size: 14px; }
+.item.plain.done .shot-text { text-decoration: line-through; color: var(--muted); }
+.ep-row.done { opacity: .7; }
