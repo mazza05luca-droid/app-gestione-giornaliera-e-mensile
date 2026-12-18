@@ -87,21 +87,27 @@ function viewEpisode() {
     <textarea class="field vtext" id="v-plan" data-vsave="episodes:${e.id}:plan" rows="4" placeholder="Di cosa parla questo episodio, cosa vuoi far vedere, il messaggio finale…">${esc(e.plan || '')}</textarea>
   </div>
   <div class="card">
-    <div class="kv"><span class="eyebrow">🎥 Riprese da fare</span>${shots.length ? `<span class="hint">${shots.filter((s) => s.done).length}/${shots.length}</span>` : ''}</div>
-    ${shots.map((s, k) => `<div class="item plain ${s.done ? 'done' : ''}">
-      <button class="check square ${s.done ? 'on' : ''}" data-a="v-shot" data-v="${k}" aria-label="Fatta: ${esc(s.text)}" aria-pressed="${!!s.done}"><span>${ICON.check}</span></button>
-      <p class="title shot-text" style="flex:1;margin:0;padding:10px 0">${esc(s.text)}</p>
-      <button class="icon-btn shot-del" data-a="v-shot-del" data-v="${k}" aria-label="Togli ripresa: ${esc(s.text)}">✕</button>
+    <div class="kv"><span class="eyebrow">🎥 Riprese e cosa dire</span>${shots.length ? `<span class="hint">${shots.filter((s) => s.done).length}/${shots.length} girate</span>` : ''}</div>
+    ${shots.map((s, k) => `<div class="shot ${s.done ? 'done' : ''}">
+      <div class="shot-head">
+        <button class="check square ${s.done ? 'on' : ''}" data-a="v-shot" data-v="${k}" aria-label="Girata: ${esc(s.text)}" aria-pressed="${!!s.done}"><span>${ICON.check}</span></button>
+        <span class="shot-n">${k + 1}</span>
+        <label class="sr" for="v-shot-${k}">Ripresa ${k + 1}</label>
+        <input class="shot-text" id="v-shot-${k}" data-vsave="shot:${e.id}:${k}:text" value="${esc(s.text)}" maxlength="200" autocomplete="off">
+        <button class="icon-btn shot-del" data-a="v-shot-del" data-v="${k}" aria-label="Togli ripresa: ${esc(s.text)}">✕</button>
+      </div>
+      <label class="sr" for="v-say-${k}">Cosa dire nella ripresa ${k + 1}</label>
+      <textarea class="field vtext shot-say" id="v-say-${k}" data-vsave="shot:${e.id}:${k}:say" rows="2" placeholder="Cosa dico in questa ripresa…">${esc(s.say || '')}</textarea>
     </div>`).join('')}
     <form class="row" data-f="vshot" style="margin-top:4px">
       <label class="sr" for="v-shot">Nuova ripresa</label>
-      <input class="field grow" id="v-shot" name="text" maxlength="200" autocomplete="off" placeholder="Es. Primo piano mentre apro la porta">
+      <input class="field grow" id="v-shot" name="text" maxlength="200" autocomplete="off" placeholder="Nuova ripresa, es. Primo piano alla porta">
       <button class="btn" type="submit" style="width:auto;padding:0 18px">Aggiungi</button>
     </form>
   </div>
   <div class="card">
-    <label class="eyebrow" for="v-script">🗣️ Cosa dire (script)</label>
-    <textarea class="field vtext script" id="v-script" data-vsave="episodes:${e.id}:script" rows="8" placeholder="Scrivi a grandi linee cosa vuoi dire, in ordine. Es.&#10;– Inizio: domanda per agganciare&#10;– Parte centrale: …&#10;– Finale: invito a seguire la serie">${esc(e.script || '')}</textarea>
+    <label class="eyebrow" for="v-notes">📝 Note</label>
+    <textarea class="field vtext script" id="v-notes" data-vsave="episodes:${e.id}:notes" rows="6" placeholder="Riflessioni, idee, cose da ricordarti (luogo, vestiti, musica, orari…)">${esc(e.notes ?? e.script ?? '')}</textarea>
   </div>
   <button class="btn ${e.done ? 'ghost' : ''}" data-a="v-ep-done">${e.done ? 'Segna come da fare' : '✓ Episodio fatto'}</button>
   ${prev || next ? `<div class="row">
@@ -120,6 +126,16 @@ export function viewVideo() {
 const timers = new Map();
 async function saveField(key, value) {
   clearTimeout(timers.get(key)); timers.delete(key);
+  if (key.startsWith('shot:')) {
+    // una ripresa: titolo (text) o cosa dire (say)
+    const [, eid, k, f] = key.split(':');
+    const e = C.S.episodes.find((x) => x.id === eid);
+    const sh = e && (e.shots || [])[Number(k)];
+    if (!sh || (sh[f] || '') === value || (f === 'text' && !value.trim())) return;
+    e.shots = e.shots.map((x, i) => (i === Number(k) ? { ...x, [f]: value } : x));
+    await updateDoc(C.ref('episodes', eid), { shots: e.shots, updatedMs: Date.now() });
+    return;
+  }
   const [colName, id, field] = key.split(':');
   const list = colName === 'vprojects' ? C.S.vprojects : C.S.episodes;
   const cur = list.find((x) => x.id === id);
@@ -170,7 +186,7 @@ export async function videoAction(a, v, el) {
       const eps = epsOf(ui.vproj);
       const n = eps.reduce((m, e) => Math.max(m, e.n || 0), 0) + 1;
       const r = doc(C.col('episodes'));
-      const data = { projectId: ui.vproj, n, title: '', plan: '', script: '', shots: [], done: false, updatedMs: Date.now(), createdAt: serverTimestamp() };
+      const data = { projectId: ui.vproj, n, title: '', plan: '', notes: '', shots: [], done: false, updatedMs: Date.now(), createdAt: serverTimestamp() };
       S.episodes.push({ id: r.id, ...data });
       ui.vep = r.id; C.render(); scrollTo(0, 0);
       setTimeout(() => { const t = document.getElementById('v-title'); if (t) t.focus(); }, 50);
@@ -190,8 +206,10 @@ export async function videoAction(a, v, el) {
       C.toast('Episodio eliminato');
       return true;
     }
-    case 'v-shot': { const e = ep(); if (!e) return true; const sh = (e.shots || []).map((s, k) => (k === Number(v) ? { ...s, done: !s.done } : s)); await setShots(e, sh); return true; }
-    case 'v-shot-del': { const e = ep(); if (!e) return true; await setShots(e, (e.shots || []).filter((_, k) => k !== Number(v))); return true; }
+    case 'v-shot': { await flushVideo(); const e = ep(); if (!e) return true; const sh = (e.shots || []).map((s, k) => (k === Number(v) ? { ...s, done: !s.done } : s)); await setShots(e, sh); return true; }
+    case 'v-shot-del': { await flushVideo(); const e = ep(); if (!e) return true;
+      const s0 = (e.shots || [])[Number(v)];
+      if (s0 && s0.say && s0.say.trim() && !confirm(`Togliere la ripresa “${s0.text}” e il suo testo?`)) return true; await setShots(e, (e.shots || []).filter((_, k) => k !== Number(v))); return true; }
     case 'v-del': {
       const id = ui.sheet && ui.sheet.id; const p = proj(id); if (!p) return true;
       const eps = epsOf(id);
@@ -239,8 +257,11 @@ export async function videoSubmit(kind, f) {
     const text = f.text.value.trim();
     const e = S.episodes.find((x) => x.id === ui.vep);
     if (!text || !e) return true;
-    await setShots(e, [...(e.shots || []), { text, done: false }]);
-    const inp = document.getElementById('v-shot'); if (inp) { inp.value = ''; inp.focus(); }
+    await flushVideo();
+    await setShots(e, [...(e.shots || []), { text, say: '', done: false }]);
+    const inp = document.getElementById('v-shot'); if (inp) inp.value = '';
+    // passo subito a scrivere cosa dire nella nuova ripresa
+    const say = document.getElementById(`v-say-${e.shots.length - 1}`); if (say) say.focus();
     return true;
   }
   return false;
