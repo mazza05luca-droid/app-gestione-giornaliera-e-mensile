@@ -9,6 +9,7 @@ await build({
   format: 'esm',
   target: ['safari16', 'chrome110'],
   outfile: 'public/app.js',
+  define: { __APP_VERSION__: JSON.stringify((readFileSync('public/sw.js', 'utf8').match(/wild-v(\d+)/) || [])[1] || '?') },
 });
 
 // Inserisce i file del sito dentro il server (worker/static.js).

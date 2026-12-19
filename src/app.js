@@ -788,6 +788,7 @@ function renderSheet() {
       <span class="eyebrow">Backup</span>
       <p class="hint">I dati si salvano da soli online. Se vuoi una copia in più, scarica un file (puoi salvarlo su iCloud Drive).</p>
       <button class="btn ghost" data-a="export">Scarica backup</button>
+      <p class="hint" style="text-align:center">Versione ${__APP_VERSION__}</p>
       <button class="btn danger" data-a="logout">Esci dall'account</button>
       <button class="btn ghost" data-a="close">Chiudi</button>
     </div>`;
@@ -1077,7 +1078,18 @@ initVideo({ S, ui, col, ref, db, toast, openSheet, closeSheet, esc, ICON, render
 
 // ---------------------------------------------------------------- service worker
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').catch((e) => console.warn('sw', e));
+  // Quando arriva una versione nuova dell'app, ricarico subito (una volta sola) per usarla.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded || ui.sheet || typingVideo() || (document.activeElement && document.activeElement.id === 'note-text')) return;
+    reloaded = true;
+    Promise.all([flushNote(), flushVideo()]).finally(() => location.reload());
+  });
+  navigator.serviceWorker.register('/sw.js').then((r) => {
+    // controllo aggiornamenti anche quando riapro l'app dallo sfondo
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') r.update().catch(() => {}); });
+  }).catch((e) => console.warn('sw', e));
   navigator.serviceWorker.addEventListener('message', (ev) => {
     const msg = ev.data || {};
     if (msg.type !== 'open' || !msg.url) return;

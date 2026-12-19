@@ -1,5 +1,5 @@
 // Wild – service worker: funziona offline, si aggiorna da solo, mostra le notifiche.
-const CACHE = 'wild-v14';
+const CACHE = 'wild-v15';
 const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -9,8 +9,8 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && !k.startsWith('wild-img')).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
-// Apre subito dalla copia salvata (veloce, anche offline) e intanto scarica la versione nuova
-// per la prossima apertura.
+// Prende sempre la versione più nuova dal sito; se la rete non risponde entro pochi secondi
+// (o non c'è internet) usa la copia salvata.
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
@@ -28,10 +28,15 @@ self.addEventListener('fetch', (e) => {
   }
   const key = req.mode === 'navigate' ? '/' : req;
   e.respondWith(caches.open(CACHE).then(async (c) => {
+    const fresh = fetch(req, { cache: 'no-cache' }).then((res) => { if (res.ok) c.put(key, res.clone()); return res; });
+    const slow = new Promise((r) => setTimeout(r, 3500));
+    try {
+      const res = await Promise.race([fresh, slow]);
+      if (res) return res;
+    } catch (_) { /* senza rete */ }
+    e.waitUntil(fresh.catch(() => {}));
     const cached = await c.match(key, { ignoreSearch: req.mode === 'navigate' });
-    const fresh = fetch(req).then((res) => { if (res.ok) c.put(key, res.clone()); return res; });
-    if (cached) { e.waitUntil(fresh.catch(() => {})); return cached; }
-    return fresh;
+    return cached || fresh;
   }));
 });
 
