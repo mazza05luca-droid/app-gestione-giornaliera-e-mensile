@@ -243,7 +243,7 @@ textarea.shot-say { min-height: 64px; overflow: hidden; resize: none; margin-lef
 .ygoals .item.plain { border-bottom-color: rgba(245,181,68,.15); }
 
 /* Posti: la mappa */
-.map-slot { height: 240px; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); position: relative; background: #0E1428; }
+.map-slot { isolation: isolate; z-index: 0; height: 240px; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); position: relative; background: #0E1428; }
 .map-slot.small { height: 190px; }
 .map-wrap { position: absolute; inset: 0; }
 .map-el { position: absolute !important; inset: 0; background: #0E1428; }
@@ -288,3 +288,36 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .lightbox { position: fixed; inset: 0; z-index: 40; background: rgba(3,5,12,.95); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: calc(var(--safe-top) + 16px) 16px calc(var(--safe-bottom) + 16px); }
 .lightbox img { max-width: 100%; max-height: 78vh; border-radius: 12px; }
 .lightbox .row { width: 100%; max-width: 420px; }
+
+/* Posti: foto dei posti sulla mappa */
+.ex-toggle { flex: none; width: 64px; border-radius: 14px; border: 1px solid var(--line); color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 18px; }
+.ex-toggle span { font-size: 11px; font-weight: 600; }
+.ex-toggle.on { color: var(--bg); background: var(--amber) !important; border-color: var(--amber); }
+.ex-badge:empty { display: none; }
+.ex-badge { align-self: center; margin: 0; background: rgba(7,11,23,.9); color: var(--text); font-size: 13px; padding: 7px 12px; border-radius: 10px; }
+.ex-wrap { background: none; border: none; }
+.ex-pin { display: block; width: 44px; height: 44px; border-radius: 12px; overflow: hidden; border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.45); background: #222; }
+.ex-pin.wiki { border-color: var(--amber); border-radius: 50%; }
+.ex-pin img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ex-name { position: absolute; left: 50%; top: 47px; transform: translateX(-50%); white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; font: 600 11px Inter, system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #000, 0 0 2px #000; pointer-events: none; }
+.ex-panel { display: none; }
+.map-wrap.big .ex-panel.show { display: block; position: absolute; z-index: 700; left: 0; right: 0; bottom: 0; max-height: 78%; overflow: auto; background: #0E1428; border-radius: 22px 22px 0 0; border-top: 1px solid var(--line); padding-bottom: calc(var(--safe-bottom) + 14px); }
+.ex-img { width: 100%; max-height: 46vh; object-fit: cover; display: block; border-radius: 22px 22px 0 0; background: #111; }
+.ex-close { position: absolute; top: 10px; right: 10px; width: 40px; height: 40px; border-radius: 50%; border: none; background: rgba(0,0,0,.6); color: #fff; font-size: 16px; }
+.ex-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.ex-title { margin: 0; font-family: 'Space Grotesk'; font-size: 20px; font-weight: 700; color: var(--text); }
+.ex-text { margin: 0; font-size: 14px; line-height: 1.5; color: #C9CFDD; }
+.ex-credit { margin: 0; font-size: 11px; color: var(--dim); }
+.ex-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.ex-grid button { padding: 0; border: none; aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: #111; }
+.ex-grid img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pl-cover { padding: 0; border: none; border-radius: 18px; overflow: hidden; background: #111; display: block; width: 100%; }
+.pl-cover img { width: 100%; max-height: 300px; object-fit: cover; display: block; }
+.pl-cover-sm { width: 100%; max-height: 180px; object-fit: cover; border-radius: 14px; }
+.place-row { flex-direction: row; align-items: center; gap: 12px; }
+.pl-th { width: 56px; height: 56px; border-radius: 12px; object-fit: cover; flex: none; background: #111; }
+.pl-th.none { display: flex; align-items: center; justify-content: center; font-size: 22px; background: color-mix(in srgb, var(--c) 18%, transparent); }
+.pl-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; text-align: left; }
+.pl-tx p { margin: 0; }
+.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.45; color: #C9CFDD; }
+.steps a { color: var(--amber); }

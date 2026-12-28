@@ -1,6 +1,8 @@
 // Wild – Posti: la mappa dei posti da vedere, con elenco diviso per tipo.
 import L from 'leaflet';
-import { doc, setDoc, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { initExplore, exploreToggle, exploreActive, commonsPhotos } from './explore.js';
+import { readTakeout } from './gimport.js';
 
 let C = null; // dipendenze passate da app.js
 export function initPlaces(ctx) { C = ctx; }
@@ -39,10 +41,15 @@ function buildMap() {
         </form>
       </div>
       <div class="map-results" id="pl-results"></div>
-      <div class="seg seg3 map-layers" role="group" aria-label="Tipo di mappa">
-        ${Object.entries(LAYERS).map(([k, l]) => `<button type="button" data-a="pl-layer" data-v="${k}">${l[0]}</button>`).join('')}
+      <div class="row">
+        <div class="seg seg3 map-layers grow" role="group" aria-label="Tipo di mappa">
+          ${Object.entries(LAYERS).map(([k, l]) => `<button type="button" data-a="pl-layer" data-v="${k}">${l[0]}</button>`).join('')}
+        </div>
+        <button class="map-btn ex-toggle" data-a="pl-explore" aria-label="Mostra le foto dei posti">📸<span>Foto</span></button>
       </div>
+      <p class="ex-badge" id="ex-badge"></p>
     </div>
+    <div class="ex-panel" id="ex-panel"></div>
     <p class="map-hint" id="pl-hint"></p>
     <div class="map-bottom">
       <button class="btn ghost map-btn" data-a="pl-me">📍 Dove sono</button>
@@ -67,6 +74,7 @@ function buildMap() {
   map.on('locationerror', () => C.toast('Non riesco a trovare dove sei'));
   M.wrap = wrap; M.map = map;
   setLayer(M.layer);
+  initExplore(map, wrap, C, (it) => startNew(it.lat, it.lng, it.title, { cover: it.img, note: it.kind === 'wiki' ? it.text : '' }));
 }
 
 function setLayer(k) {
@@ -93,6 +101,7 @@ function setBig(on) {
   const fn = on ? 'enable' : 'disable';
   [m.dragging, m.touchZoom, m.doubleClickZoom, m.scrollWheelZoom, m.boxZoom, m.keyboard].forEach((h) => h && h[fn]());
   if (!on) { setAdding(false); clearResults(); if (M.temp) { M.temp.remove(); M.temp = null; } }
+  exploreActive(on);
   setTimeout(() => m.invalidateSize(), 30);
 }
 
@@ -149,17 +158,24 @@ function viewList() {
   <header><p class="eyebrow">Area creativa</p><h1>Posti</h1>
     <p class="lead">I posti che vuoi vedere, fotografare e le escursioni da fare.${n ? ` ${n} ${n === 1 ? 'posto' : 'posti'}, ${seen} già ${seen === 1 ? 'visto' : 'visti'}.` : ''}</p></header>
   <div id="map-slot" class="map-slot"></div>
-  <button class="btn" data-a="pl-new">+ Nuovo posto</button>
+  <div class="row">
+    <button class="btn grow" data-a="pl-new">+ Nuovo posto</button>
+    <button class="btn ghost grow" data-a="pl-explore-open">📸 Esplora</button>
+  </div>
+  <button class="btn ghost" data-a="pl-import">⬇️ Importa da Google Maps</button>
   ${CATS.map(([k, emo, label, color]) => {
     const list = S.places.filter((p) => (cat(p.cat)[0]) === k).sort((a, b) => (a.visited ? 1 : 0) - (b.visited ? 1 : 0) || (b.createdMs || 0) - (a.createdMs || 0));
     if (!list.length) return '';
     return `<section class="section">
       <div class="section-head"><h2 style="color:${color}">${emo} ${label.toUpperCase()}</h2><small>${list.length}</small></div>
-      ${list.map((p) => `<button class="card entry place-row ${p.visited ? 'done' : ''}" data-a="pl-open" data-id="${p.id}">
+      ${list.map((p) => { const th = coverOf(p); return `<button class="card entry place-row ${p.visited ? 'done' : ''}" data-a="pl-open" data-id="${p.id}">
+        ${th ? `<img class="pl-th" src="${esc(th)}" alt="" loading="lazy">` : `<span class="pl-th none" style="--c:${color}">${emo}</span>`}
+        <span class="pl-tx">
         <p class="title" style="font-weight:600">${esc(p.name)}${p.visited ? ' <span class="pos">✓</span>' : ''}</p>
         ${p.note ? `<p class="note-sub">${esc(p.note.split('\n')[0].slice(0, 90))}</p>` : ''}
         ${(p.photos || []).length ? `<p class="hint">📷 ${(p.photos || []).length} foto</p>` : ''}
-      </button>`).join('')}
+        </span>
+      </button>`; }).join('')}
     </section>`;
   }).join('')}
   ${n ? '' : '<p class="empty">Ancora nessun posto. Tocca “+ Nuovo posto”, cercalo o toccalo sulla mappa.</p>'}`;
@@ -176,6 +192,7 @@ function viewPlace() {
     <button class="icon-btn" data-a="pl-edit" aria-label="Modifica il posto">${C.ICON.gear}</button>
   </header>
   <div><p class="eyebrow" style="color:${c[3]}">${c[1]} ${c[2]}</p><h1 style="margin-top:6px">${esc(p.name)}</h1></div>
+  ${coverOf(p) ? `<button class="pl-cover" data-a="pl-photo" data-v="${esc(coverOf(p))}" aria-label="Apri la foto"><img src="${esc(coverOf(p))}" alt=""></button>` : ''}
   <div id="map-slot" class="map-slot small"></div>
   <div class="row">
     <a class="btn grow sv-btn" href="${streetViewUrl(p)}" target="_blank" rel="noopener">🌐 Street View</a>
@@ -188,23 +205,118 @@ function viewPlace() {
     ${(p.photos || []).length ? `<div class="pl-photos">${p.photos.map((id) => `<button data-a="pl-photo" data-v="${id}" aria-label="Apri la foto"><img src="${imgUrl(id)}" alt="" loading="lazy"></button>`).join('')}</div>` : '<p class="hint">Foto di riferimento o quelle che fai quando ci vai.</p>'}
     <label class="btn ghost" for="pl-file" style="display:flex;align-items:center;justify-content:center">+ Aggiungi foto</label>
     <input id="pl-file" type="file" accept="image/*" multiple hidden>
+  </div>
+  <div class="card">
+    <span class="eyebrow">🌍 Com’è questo posto</span>
+    ${webPhotosHtml(p)}
   </div>`;
 }
+
+// La foto principale: la tua prima foto, altrimenti quella presa dal web quando l'hai salvato
+function coverOf(p) { return (p.photos || []).length ? imgUrl(p.photos[0]) : (p.cover || ''); }
+
+// Foto dal web vicino al posto (Wikimedia Commons), tenute in memoria
+const WEB = new Map();
+function webPhotosHtml(p) {
+  const key = `${p.id}:${p.lat.toFixed(4)},${p.lng.toFixed(4)}`;
+  const w = WEB.get(key);
+  if (!w) {
+    WEB.set(key, { loading: true });
+    commonsPhotos({ lat: p.lat, lng: p.lng, radius: 2000, limit: 30 })
+      .then((list) => WEB.set(key, { list }), () => WEB.set(key, { err: true }))
+      .then(() => { if (C.ui.place === p.id) C.render(); });
+    return '<p class="hint">Cerco le foto di questo posto…</p>';
+  }
+  if (w.loading) return '<p class="hint">Cerco le foto di questo posto…</p>';
+  if (w.err) return '<p class="hint">Serve internet per vedere le foto.</p>';
+  if (!w.list.length) return '<p class="hint">Non ho trovato foto qui intorno. Prova con Street View.</p>';
+  w.list.forEach((x) => WEBITEMS.set(x.id, x));
+  return `<div class="pl-photos">${w.list.map((x) => `<button data-a="pl-web" data-v="${x.id}" aria-label="Apri la foto"><img src="${x.thumb}" alt="" loading="lazy"></button>`).join('')}</div>
+    <p class="hint">Foto da Wikimedia Commons, scattate entro 2 km.</p>`;
+}
+const WEBITEMS = new Map();
 
 export function viewPlaces() { return C.ui.place ? viewPlace() : viewList(); }
 
 // ---------------------------------------------------------------- aggiungere e modificare
-function startNew(lat, lng, name) {
+function startNew(lat, lng, name, extra = {}) {
   if (M.temp) M.temp.remove();
   M.temp = L.marker([lat, lng], { icon: pinIcon({ cat: 'altro' }) }).addTo(M.map);
-  C.openSheet({ type: 'place', id: null, lat, lng, name, cat: 'escursioni', note: '' });
+  C.openSheet({ type: 'place', id: null, lat, lng, name, cat: 'belli', note: extra.note || '', cover: extra.cover || '' });
 }
 
+function importSheet() {
+  return `<div class="panel">
+    <h2>Importa da Google Maps</h2>
+    <p class="hint" style="font-size:14px">Google non lascia leggere i posti salvati direttamente, ma ti fa scaricare un file con tutti i tuoi posti. Wild lo legge e li mette sulla mappa.</p>
+    <ol class="steps">
+      <li>Apri <a href="https://takeout.google.com/" target="_blank" rel="noopener">takeout.google.com</a> (accedi con il tuo account Google).</li>
+      <li>Tocca <b>Deseleziona tutto</b>, poi spunta solo <b>Salvati</b> e <b>Maps (I tuoi luoghi)</b>.</li>
+      <li>Scendi in fondo, tocca <b>Passaggio successivo</b> e poi <b>Crea esportazione</b>.</li>
+      <li>Dopo qualche minuto ti arriva un’email da Google: tocca <b>Scarica</b>. Il file finisce in <b>File → Download</b>.</li>
+      <li>Torna qui, tocca il pulsante sotto e scegli il file scaricato (quello che finisce con <b>.zip</b>).</li>
+    </ol>
+    <label class="btn" for="pl-import-file" style="display:flex;align-items:center;justify-content:center">Scegli il file di Google</label>
+    <input id="pl-import-file" type="file" accept=".zip,.csv,.json,.geojson,application/zip,text/csv,application/json" hidden>
+    <p class="hint" id="pl-import-status"></p>
+    <button class="btn ghost" type="button" data-a="close">Chiudi</button>
+  </div>`;
+}
+
+const near = (a, b) => Math.abs(a.lat - b.lat) < 0.2 && Math.abs(a.lng - b.lng) < 0.2; // stesso nome entro ~20 km
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let importing = false;
+async function runImport(file) {
+  if (importing) return;
+  const st = () => document.getElementById('pl-import-status');
+  const say = (t) => { const e = st(); if (e) e.textContent = t; };
+  importing = true;
+  try {
+    say('Leggo il file…');
+    let list;
+    try { list = await readTakeout(file); } catch (e) { console.warn(e); say('Non riesco a leggere questo file. Scegli il file .zip che ti ha mandato Google.'); return; }
+    if (!list.length) { say('In questo file non ho trovato posti salvati. Controlla di aver scelto “Salvati” e “Maps (I tuoi luoghi)”.'); return; }
+    const todo = list.filter((x) => !(typeof x.lat === 'number' && !Number.isNaN(x.lat)));
+    let n = 0; const lost = [];
+    for (const x of todo) {
+      n++;
+      say(`Trovati ${list.length} posti. Cerco la posizione di quelli senza coordinate: ${n} di ${todo.length}…`);
+      try {
+        const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=it&q=${encodeURIComponent(x.name)}`);
+        const j = await r.json();
+        if (j[0]) { x.lat = Number(j[0].lat); x.lng = Number(j[0].lon); } else lost.push(x.name);
+      } catch (_) { lost.push(x.name); }
+      await sleep(1100); // il servizio chiede al massimo una ricerca al secondo
+    }
+    const fresh = [];
+    for (const x of list) {
+      if (typeof x.lat !== 'number' || Number.isNaN(x.lat)) continue;
+      const dup = [...C.S.places, ...fresh].some((p) => p.name.trim().toLowerCase() === x.name.trim().toLowerCase() && near(p, x));
+      if (!dup) fresh.push(x);
+    }
+    for (let i = 0; i < fresh.length; i += 400) {
+      const batch = writeBatch(C.db);
+      for (const x of fresh.slice(i, i + 400)) {
+        const note = [x.note, x.list ? `Da Google Maps · lista “${x.list}”` : ''].filter(Boolean).join('\n');
+        batch.set(doc(C.col('places')), { name: x.name.slice(0, 100), cat: x.cat, note: note.slice(0, 2000), lat: x.lat, lng: x.lng, cover: '', photos: [], visited: false, google: x.url || '', createdMs: Date.now(), updatedMs: Date.now(), createdAt: serverTimestamp() });
+      }
+      await batch.commit();
+    }
+    M.fitted = false; C.render();
+    const skip = list.length - fresh.length - lost.length;
+    say(`Fatto! Aggiunti ${fresh.length} posti.${skip > 0 ? ` ${skip} c’erano già.` : ''}${lost.length ? ` Non ho trovato dove sono: ${lost.slice(0, 8).join(', ')}${lost.length > 8 ? '…' : ''}.` : ''}`);
+    C.toast(`Importati ${fresh.length} posti`);
+  } finally { importing = false; }
+}
+document.addEventListener('change', (e) => { if (e.target.id === 'pl-import-file' && e.target.files[0]) { runImport(e.target.files[0]); e.target.value = ''; } });
+
 export function placeSheet(s) {
+  if (s.type === 'pl-import') return importSheet();
   if (s.type !== 'place') return null;
   const { esc } = C;
   return `<form class="panel" data-f="place">
     <h2>${s.id ? 'Modifica posto' : 'Nuovo posto'}</h2>
+    ${s.cover ? `<img class="pl-cover-sm" src="${esc(s.cover)}" alt="">` : ''}
     <div><label class="lbl" for="pl-name">Nome</label><input class="field" id="pl-name" name="name" value="${esc(s.name)}" required maxlength="100" autocomplete="off" placeholder="Es. Lago di Braies"></div>
     <div><span class="lbl">Tipo</span><div class="seg pl-cats" role="group" aria-label="Tipo di posto">
       ${CATS.map(([k, emo, label]) => `<button type="button" data-a="pl-cat" data-v="${k}" class="${s.cat === k ? 'on' : ''}">${emo} ${label}</button>`).join('')}
@@ -232,7 +344,7 @@ export async function placeSubmit(kind, f) {
   if (M.temp) { M.temp.remove(); M.temp = null; }
   if (s.id) { await updateDoc(C.ref('places', s.id), data); return true; }
   const r = doc(C.col('places'));
-  const full = { ...data, lat: s.lat, lng: s.lng, photos: [], visited: false, createdMs: Date.now(), createdAt: serverTimestamp() };
+  const full = { ...data, lat: s.lat, lng: s.lng, cover: s.cover || '', photos: [], visited: false, createdMs: Date.now(), createdAt: serverTimestamp() };
   S.places.push({ id: r.id, ...full });
   C.render();
   C.toast('Posto aggiunto');
@@ -266,13 +378,19 @@ async function addPhotos(files) {
 }
 document.addEventListener('change', (e) => { if (e.target.id === 'pl-file') { addPhotos([...e.target.files]); e.target.value = ''; } });
 
-function showPhoto(id) {
+function showPhoto(id, web) {
   const box = document.createElement('div');
   box.className = 'lightbox';
-  box.innerHTML = `<img src="${imgUrl(id)}" alt=""><div class="row"><button class="btn ghost grow" data-lb="close">Chiudi</button><button class="btn danger grow" data-lb="del">Elimina foto</button></div>`;
+  const ext = /^https?:/.test(id);
+  box.innerHTML = web ? `<img src="${C.esc(web.img)}" alt=""><p class="ex-title" style="text-align:center">${C.esc(web.title)}</p><p class="ex-credit" style="text-align:center">Foto: ${C.esc(web.credit)}</p><div class="row"><button class="btn ghost grow" data-lb="close">Chiudi</button><button class="btn grow" data-lb="cover">Usa come copertina</button></div>`
+    : `<img src="${ext ? C.esc(id) : imgUrl(id)}" alt=""><div class="row"><button class="btn ghost grow" data-lb="close">Chiudi</button>${ext ? '' : '<button class="btn danger grow" data-lb="del">Elimina foto</button>'}</div>`;
   box.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-lb]');
-    if (!a && e.target.tagName === 'IMG') return;
+    if (!a && (e.target.tagName === 'IMG' || e.target.tagName === 'P')) return;
+    if (a && a.dataset.lb === 'cover' && web) {
+      const p = C.S.places.find((x) => x.id === C.ui.place);
+      if (p) { p.cover = web.img; C.render(); await updateDoc(C.ref('places', p.id), { cover: web.img }); C.toast('Copertina cambiata'); }
+    }
     if (a && a.dataset.lb === 'del') {
       if (!confirm('Eliminare questa foto?')) return;
       const p = C.S.places.find((x) => x.id === C.ui.place);
@@ -312,6 +430,10 @@ export async function placesAction(a, v, el) {
     case 'pl-edit': { const p = place(); if (p) C.openSheet({ type: 'place', id: p.id, name: p.name, cat: cat(p.cat)[0], note: p.note || '' }); return true; }
     case 'pl-visited': { const p = place(); if (!p) return true; p.visited = !p.visited; C.render(); await updateDoc(C.ref('places', p.id), { visited: p.visited }); return true; }
     case 'pl-photo': showPhoto(v); return true;
+    case 'pl-web': { const x = WEBITEMS.get(v); if (x) showPhoto(x.img, x); return true; }
+    case 'pl-explore': exploreToggle(); return true;
+    case 'pl-explore-open': setBig(true); if (M.map.getZoom() < 12) C.toast('Avvicinati su una zona per vedere le foto'); return true;
+    case 'pl-import': C.openSheet({ type: 'pl-import' }); return true;
     case 'pl-move': {
       const p = place(); if (!p) return true;
       C.closeSheet(); setBig(true);
