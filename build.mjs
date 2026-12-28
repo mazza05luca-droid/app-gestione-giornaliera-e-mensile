@@ -2,6 +2,9 @@ import { build } from 'esbuild';
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, extname } from 'node:path';
 
+// Stile della mappa (Leaflet), copiato dal pacchetto
+writeFileSync('public/leaflet.css', readFileSync('node_modules/leaflet/dist/leaflet.css'));
+
 await build({
   entryPoints: ['src/app.js'],
   bundle: true,

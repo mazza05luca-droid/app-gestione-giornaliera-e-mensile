@@ -551,7 +551,7 @@ async function undo() {
 }
 
 // ---------------------------------------------------------------- foto
-async function prepareImage(file) {
+export async function prepareImage(file) {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();

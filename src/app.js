@@ -11,9 +11,10 @@ import {
 import { FIREBASE_CONFIG, VAPID_PUBLIC_KEY } from './config.js';
 import { romeParts, addDays, mondayOf, periodStart, dayIndex } from '../shared/time.js';
 import {
-  initBoard, viewBoards, viewBoardShell, mountBoard, leaveBoard, syncBoard, boardState, boardAction,
+  initBoard, prepareImage, viewBoards, viewBoardShell, mountBoard, leaveBoard, syncBoard, boardState, boardAction,
   saveText, deleteText, deleteBoard, createBoard, PEN_COLORS,
 } from './board.js';
+import { initPlaces, viewPlaces, placesAfterRender, placesAction, placeSheet, placeSubmit, placeSheetClosed } from './places.js';
 import { initVideo, viewVideo, videoAction, videoSheet, videoSubmit, flushVideo, typingVideo, growAll } from './video.js';
 
 // ---------------------------------------------------------------- utilità
@@ -71,7 +72,7 @@ const SECTIONS = {
   giornata: { label: 'Giornata', icon: 'oggi', tabs: [['oggi', 'Oggi'], ['settimana', 'Settimana'], ['bonus', 'Bonus']] },
   bilancio: { label: 'Bilancio', icon: 'mese', tabs: [['diario', 'Diario'], ['mese', 'Mese']] },
   note: { label: 'Note', icon: 'note', tabs: [['note', 'Note']] },
-  ispira: { label: 'Ispirazioni', icon: 'image', tabs: [['bacheche', 'Bacheche'], ['video', 'Video']] },
+  ispira: { label: 'Ispirazioni', icon: 'image', tabs: [['bacheche', 'Bacheche'], ['video', 'Video'], ['posti', 'Posti']] },
 };
 const sectionOf = (tab) => Object.keys(SECTIONS).find((k) => SECTIONS[k].tabs.some(([t]) => t === tab)) || 'giornata';
 const lastTab = { giornata: 'oggi', bilancio: 'diario', note: 'note', ispira: 'bacheche' };
@@ -100,10 +101,10 @@ const params = new URLSearchParams(location.search);
 const S = {
   user: null,
   loaded: {},
-  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [], boards: [], vprojects: [], episodes: [],
+  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [], boards: [], vprojects: [], episodes: [], ygoals: [], places: [],
 };
 const ui = {
-  tab: ['oggi', 'settimana', 'bonus', 'diario', 'mese', 'note', 'bacheche', 'video'].includes(params.get('tab')) ? params.get('tab') : 'oggi',
+  tab: ['oggi', 'settimana', 'bonus', 'diario', 'mese', 'note', 'bacheche', 'video', 'posti'].includes(params.get('tab')) ? params.get('tab') : 'oggi',
   day: romeParts().day,
   diaryDate: today(),
   month: thisMonth(),
@@ -113,6 +114,7 @@ const ui = {
   board: null, // bacheca aperta
   vproj: null, // idea video aperta
   vep: null, // episodio aperto
+  place: null, // posto aperto
   ask: params.get('ask'),
   sheet: null,
   login: { mode: 'in', err: '' },
@@ -145,6 +147,8 @@ onAuthStateChanged(auth, (user) => {
   listen('boards', (rows) => { S.boards = rows; });
   listen('vprojects', (rows) => { S.vprojects = rows; });
   listen('episodes', (rows) => { S.episodes = rows; });
+  listen('ygoals', (rows) => { S.ygoals = rows; });
+  listen('places', (rows) => { S.places = rows; });
   unsub.push(onSnapshot(ref('meta', 'state'), (snap) => {
     S.meta = snap.exists() ? snap.data() : {};
     S.loaded.meta = true;
@@ -313,10 +317,11 @@ function render() {
     const cur = sectionOf(ui.tab);
     $tabs.innerHTML = Object.entries(SECTIONS).map(([k, sec]) =>
       `<button data-a="section" data-v="${k}" class="${cur === k ? 'on' : ''}" ${cur === k ? 'aria-current="page"' : ''}>${ICON[sec.icon]}${sec.label}</button>`).join('');
-    const views = { oggi: viewOggi, settimana: viewSettimana, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders, bacheche: ui.board ? viewBoardShell : viewBoards, video: viewVideo };
-    $app.innerHTML = (ui.recap || ui.folder || ui.board || (ui.tab === 'video' && ui.vproj) ? '' : subnav()) + views[ui.tab]();
+    const views = { oggi: viewOggi, settimana: viewSettimana, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders, bacheche: ui.board ? viewBoardShell : viewBoards, video: viewVideo, posti: viewPlaces };
+    $app.innerHTML = (ui.recap || ui.folder || ui.board || (ui.tab === 'video' && ui.vproj) || (ui.tab === 'posti' && ui.place) ? '' : subnav()) + views[ui.tab]();
     if (inBoard) mountBoard(); else if (boardState.id) leaveBoard();
     if (ui.tab === 'video') growAll();
+    placesAfterRender();
     renderAsk();
   }
   if (keep) {
@@ -496,11 +501,34 @@ function viewMese() {
       <button class="btn" type="submit" aria-label="Aggiungi obiettivo" style="width:48px;padding:0;font-size:24px">+</button>
     </form>
   </div>
+  ${viewYearGoals(m.slice(5, 7) === '12' ? String(Number(m.slice(0, 4)) + 1) : m.slice(0, 4))}
   <div>
     <label class="lbl" for="month-note">Com'è andato il mese</label>
     <textarea class="field" id="month-note" data-a="month-note" rows="3" placeholder="Due righe a fine mese…">${esc(note)}</textarea>
   </div>
   <button class="btn ghost" data-a="recap" data-v="${m}">${isCur ? `Recap di ${monthName(m)} (finora)` : `Recap di ${monthName(m)}`}</button>`;
+}
+
+// ---- Propositi dell'anno (nella stessa pagina del mese)
+function viewYearGoals(y) {
+  const goals = S.ygoals.filter((g) => g.year === y).sort((a, b) => (a.createdAt?.seconds || 9e12) - (b.createdAt?.seconds || 9e12));
+  const done = goals.filter((g) => g.done).length;
+  const p = pct(done, goals.length);
+  return `<div class="card amber ygoals">
+    <div class="kv" style="align-items:baseline"><span class="eyebrow" style="color:var(--amber)">✨ Propositi del ${y}</span>${goals.length ? `<b style="color:var(--amber);font-size:14px">${done}/${goals.length}</b>` : ''}</div>
+    ${goals.length ? `<div class="bar"><i style="width:${p}%"></i></div>` : ''}
+    <div class="section" style="gap:6px">
+    ${goals.map((g) => `<div class="item plain ${g.done ? 'done' : ''}">
+      <button class="check square amber ${g.done ? 'on' : ''}" data-a="toggle-ygoal" data-id="${g.id}" aria-label="Raggiunto: ${esc(g.title)}" aria-pressed="${!!g.done}"><span>${ICON.check}</span></button>
+      <button class="item-body" data-a="edit-ygoal" data-id="${g.id}"><p class="title">${esc(g.title)}</p></button></div>`).join('')}
+    ${goals.length ? '' : `<p class="empty">Scrivi cosa vuoi fare nel ${y}: restano qui tutto l’anno.</p>`}
+    </div>
+    <form class="row" data-f="ygoal" data-v="${y}">
+      <label class="sr" for="ygoal-new">Nuovo proposito</label>
+      <input class="field grow" id="ygoal-new" name="title" placeholder="Nuovo proposito…" autocomplete="off" maxlength="200">
+      <button class="btn" type="submit" aria-label="Aggiungi proposito" style="width:48px;padding:0;font-size:24px">+</button>
+    </form>
+  </div>`;
 }
 
 // ---- Note
@@ -700,7 +728,7 @@ function renderAsk() {
 function renderSheet() {
   const s = ui.sheet;
   if (!s) { $sheet.innerHTML = ''; return; }
-  let body = videoSheet(s) || '';
+  let body = videoSheet(s) || placeSheet(s) || '';
   if (s.type === 'task') {
     const t = s.id ? S.tasks.find((x) => x.id === s.id) : null;
     const days = s.days;
@@ -804,7 +832,7 @@ function openSheet(s) {
   ui.sheet = s; ui.sheetAt = Date.now(); renderSheet();
   if (s.type === 'btext') setTimeout(() => { const t = document.getElementById('bt-text'); if (t) t.focus(); }, 80);
 }
-function closeSheet() { ui.sheet = null; renderSheet(); }
+function closeSheet() { if (ui.sheet && ui.sheet.type === 'place') placeSheetClosed(); ui.sheet = null; renderSheet(); }
 
 // ---------------------------------------------------------------- azioni
 document.addEventListener('click', async (ev) => {
@@ -820,7 +848,7 @@ document.addEventListener('click', async (ev) => {
       await flushNote(); await flushVideo();
       const same = sectionOf(ui.tab) === v;
       ui.note = null; ui.recap = null;
-      if (same) { ui.folder = null; ui.vproj = null; ui.vep = null; ui.tab = SECTIONS[v].tabs[0][0]; } else ui.tab = lastTab[v];
+      if (same) { ui.folder = null; ui.vproj = null; ui.vep = null; ui.place = null; ui.tab = SECTIONS[v].tabs[0][0]; } else ui.tab = lastTab[v];
       lastTab[v] = ui.tab;
       render(); scrollTo(0, 0);
       break;
@@ -904,6 +932,8 @@ document.addEventListener('click', async (ev) => {
     case 'edit-goal': { const g = S.goals.find((x) => x.id === id); if (g) openSheet({ type: 'edit-text', col: 'goals', id, title: g.title }); break; }
     case 'delete-text': if (confirm('Eliminare?')) { await deleteDoc(ref(ui.sheet.col, ui.sheet.id)); closeSheet(); } break;
     case 'open-diary': ui.diaryDate = id; render(); scrollTo(0, 0); break;
+    case 'edit-ygoal': { const g = S.ygoals.find((x) => x.id === id); if (g) openSheet({ type: 'edit-text', col: 'ygoals', id, title: g.title }); break; }
+    case 'toggle-ygoal': { const g = S.ygoals.find((x) => x.id === id); if (g) await updateDoc(ref('ygoals', id), { done: !g.done }); break; }
     case 'toggle-goal': { const g = S.goals.find((x) => x.id === id); if (g) await updateDoc(ref('goals', id), { done: !g.done }); break; }
     case 'month': ui.month = Number(v) > 0 ? nextMonth(ui.month) : prevMonth(ui.month); render(); break;
     case 'recap': ui.recap = v; render(); scrollTo(0, 0); break;
@@ -938,7 +968,7 @@ document.addEventListener('click', async (ev) => {
     }
     case 'btext-color': { const f = $sheet.querySelector('form[data-f="btext"]'); if (f) ui.sheet.text = f.text.value; ui.sheet.color = v; renderSheet(); break; }
     case 'btext-del': { const tid = ui.sheet.id; closeSheet(); await deleteText(tid); break; }
-    default: if (!(await videoAction(a, v, el))) await boardAction(a, v, el); break;
+    default: if (!(await videoAction(a, v, el)) && !(await placesAction(a, v, el))) await boardAction(a, v, el); break;
   }
 });
 
@@ -976,6 +1006,7 @@ document.addEventListener('submit', async (ev) => {
   if (!kind) return;
   ev.preventDefault();
   if (await videoSubmit(kind, f)) return;
+  if (await placeSubmit(kind, f)) return;
   if (kind === 'login') {
     const email = f.email.value.trim();
     const pw = f.password.value;
@@ -991,6 +1022,13 @@ document.addEventListener('submit', async (ev) => {
     if (!title) return;
     f.title.value = '';
     await addDoc(col('bonus'), { title, createdAt: serverTimestamp() });
+    return;
+  }
+  if (kind === 'ygoal') {
+    const title = f.title.value.trim();
+    if (!title) return;
+    f.title.value = '';
+    await addDoc(col('ygoals'), { title, year: f.dataset.v, done: false, createdAt: serverTimestamp() });
     return;
   }
   if (kind === 'goal') {
@@ -1064,7 +1102,7 @@ document.addEventListener('submit', async (ev) => {
 });
 
 function exportBackup() {
-  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks, folders: S.folders, notes: S.notes, boards: S.boards, vprojects: S.vprojects, episodes: S.episodes };
+  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks, folders: S.folders, notes: S.notes, boards: S.boards, vprojects: S.vprojects, episodes: S.episodes, ygoals: S.ygoals, places: S.places };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1074,6 +1112,7 @@ function exportBackup() {
 }
 
 initBoard({ S, ui, col, ref, db, auth, toast, openSheet, esc, ICON, api });
+initPlaces({ S, ui, col, ref, db, auth, toast, openSheet, closeSheet, renderSheet, esc, ICON, render, api, prepareImage });
 initVideo({ S, ui, col, ref, db, toast, openSheet, closeSheet, esc, ICON, render, scheduleRender });
 
 // ---------------------------------------------------------------- service worker
@@ -1112,7 +1151,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
   if (S.user && hiddenAt && Date.now() - hiddenAt > 30 * 60_000 && !ui.ask && !ui.sheet) {
     // Riaprendo l'app dopo un po': si riparte dalla giornata di oggi.
-    ui.tab = 'oggi'; ui.recap = null; ui.note = null; ui.folder = null; ui.board = null; ui.vproj = null; ui.vep = null; lastTab.giornata = 'oggi';
+    ui.tab = 'oggi'; ui.recap = null; ui.note = null; ui.folder = null; ui.board = null; ui.vproj = null; ui.vep = null; ui.place = null; lastTab.giornata = 'oggi';
     scrollTo(0, 0);
   }
   if (document.visibilityState === 'visible' && S.user) {
