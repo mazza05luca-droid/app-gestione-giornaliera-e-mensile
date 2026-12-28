@@ -3,4 +3,3 @@ node_modules/
 public/app.js
 public/app.js.map
 worker/static.js
-public/leaflet.css
