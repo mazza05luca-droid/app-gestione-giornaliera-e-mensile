@@ -315,3 +315,5 @@ input.m-amount { font-family: 'Space Grotesk'; font-size: 26px; font-weight: 700
 
 .tot-wrap { display: flex; align-items: center; gap: 10px; }
 .eye { border: none; background: rgba(255,255,255,.07); color: var(--amber); width: 40px; height: 40px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex: none; }
+
+.clear-day { border: 1px solid rgba(244,152,124,.35); background: none; color: var(--coral); border-radius: 16px; height: 48px; font-size: 15px; font-weight: 600; }

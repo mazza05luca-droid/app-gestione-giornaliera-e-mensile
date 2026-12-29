@@ -425,7 +425,8 @@ function viewOggi() {
     <div class="section-head" style="margin-bottom:4px"><h2>DA FARE</h2><small>${rest.length ? `${rest.filter((t) => t.done).length} di ${rest.length}` : ''}</small></div>
     ${rest.length ? rest.map(taskRow).join('') : '<p class="empty">Niente di secondario oggi.</p>'}
   </section>
-  <button class="add" data-a="new-task" data-v="${p.day}">+ Aggiungi per oggi</button>`;
+  <button class="add" data-a="new-task" data-v="${p.day}">+ Aggiungi per oggi</button>
+  ${list.length ? `<button class="clear-day" data-a="clear-day" data-v="${p.day}">🗑️ Cancella tutto di oggi (${list.length})</button>` : ''}`;
 }
 
 function viewSettimana() {
@@ -450,7 +451,8 @@ function viewSettimana() {
     <div class="section-head" style="margin-bottom:4px"><h2>DA FARE</h2><small>${rest.length ? `${rest.filter((t) => t.done).length} di ${rest.length}` : ''}</small></div>
     ${rest.length ? rest.map(taskRow).join('') : '<p class="empty">Niente di secondario per ora.</p>'}
   </section>
-  <button class="add" data-a="new-task" data-v="${sel}">+ Aggiungi a ${DAYS[sel].toLowerCase()}</button>`;
+  <button class="add" data-a="new-task" data-v="${sel}">+ Aggiungi a ${DAYS[sel].toLowerCase()}</button>
+  ${list.length ? `<button class="clear-day" data-a="clear-day" data-v="${sel}">🗑️ Cancella tutto di ${DAYS[sel].toLowerCase()} (${list.length})</button>` : ''}`;
 }
 
 // ---- Bonus
@@ -972,6 +974,13 @@ document.addEventListener('click', async (ev) => {
       break;
     }
     case 'clear-time': readTaskForm(); ui.sheet.time = ''; renderSheet(); break;
+    case 'clear-day': {
+      const d = Number(v); const list = S.tasks.filter((t) => t.day === d);
+      if (!list.length || !confirm(`Cancellare tutte le ${list.length} cose di ${DAYS[d].toLowerCase()}? Gli altri giorni restano come sono.`)) break;
+      const batch = writeBatch(db); list.forEach((t) => batch.delete(ref('tasks', t.id))); await batch.commit();
+      toast(`${DAYS[d]} svuotato`);
+      break;
+    }
     case 'delete-task': if (confirm('Eliminare questa attività?')) { await deleteDoc(ref('tasks', ui.sheet.id)); closeSheet(); } break;
     case 'close': closeSheet(); break;
     case 'bonus-done': {
