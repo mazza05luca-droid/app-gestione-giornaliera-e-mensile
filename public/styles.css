@@ -321,3 +321,23 @@ input.m-amount { font-family: 'Space Grotesk'; font-size: 26px; font-weight: 700
 .home-list .home-item { padding: 16px 6px; border-bottom: 1px solid var(--line); border-radius: 0; }
 .home-list .home-item:last-child { border-bottom: none; }
 .menu-item { padding: 0 14px; }
+
+/* Diario: quaderno */
+.jbook { perspective: 1600px; }
+.jpage { position: relative; min-height: 62vh; display: flex; flex-direction: column; border-radius: 6px 16px 16px 6px; padding: 18px 20px 14px 34px;
+  background-color: #F6F0E1; color: #2B2A33;
+  background-image: linear-gradient(90deg, transparent 22px, rgba(214,96,96,.45) 22px, rgba(214,96,96,.45) 23.5px, transparent 23.5px), repeating-linear-gradient(transparent 0 31px, rgba(80,110,170,.22) 31px 32px);
+  background-position: 0 0, 0 52px; box-shadow: -6px 0 0 -2px #d8cfb9, -10px 2px 0 -3px #c9bfa6, 0 18px 40px rgba(0,0,0,.45); transform-origin: left center; }
+.jpage.flip-next { animation: pageNext .45s ease-out; }
+.jpage.flip-prev { animation: pagePrev .45s ease-out; }
+@keyframes pageNext { from { transform: rotateY(-75deg); opacity: .3; } to { transform: none; opacity: 1; } }
+@keyframes pagePrev { from { transform: rotateY(40deg) translateX(-20px); opacity: .3; } to { transform: none; opacity: 1; } }
+.j-head { display: flex; justify-content: space-between; font-family: 'Space Grotesk'; font-size: 14px; font-weight: 600; color: #7a6f5a; height: 34px; align-items: center; }
+.j-text { flex: 1; width: 100%; min-height: 50vh; border: none; outline: none; resize: none; background: transparent; color: #2B2A33; font: 400 18px/32px Inter, sans-serif; padding: 0; margin-top: 2px; -webkit-appearance: none; }
+.j-text::placeholder { color: #a89f8c; }
+.j-foot { text-align: right; font-size: 13px; color: #a89f8c; padding-top: 6px; }
+.j-nav { display: flex; align-items: center; justify-content: space-between; }
+.j-nav span { color: #C9CFDD; font-size: 15px; }
+.j-nav .icon-btn:disabled { opacity: .3; }
+.empty-page { align-items: center; justify-content: center; gap: 22px; text-align: center; }
+.j-first { font-size: 18px; line-height: 32px; color: #5a5446; margin: 0; }

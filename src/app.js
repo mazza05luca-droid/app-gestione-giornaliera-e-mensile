@@ -15,6 +15,7 @@ import {
   saveText, deleteText, deleteBoard, createBoard, PEN_COLORS,
 } from './board.js';
 import { initMoney, viewMoney, moneyAction, moneySheet, moneySubmit, seedMoney } from './money.js';
+import { initJournal, viewJournal, journalAction, journalAfterRender, flushJournal, typingJournal } from './journal.js';
 import { initVideo, viewVideo, videoAction, videoSheet, videoSubmit, flushVideo, typingVideo, growAll } from './video.js';
 
 // ---------------------------------------------------------------- utilità
@@ -70,7 +71,7 @@ function toast(msg) {
 // ---------------------------------------------------------------- le tre aree dell'app
 const SECTIONS = {
   giornata: { label: 'Giornata', icon: 'oggi', tabs: [['oggi', 'Oggi'], ['settimana', 'Settimana'], ['bonus', 'Bonus']] },
-  bilancio: { label: 'Bilancio', icon: 'mese', tabs: [['diario', 'Diario'], ['mese', 'Mese'], ['anno', 'Anno']] },
+  bilancio: { label: 'Bilancio', icon: 'mese', tabs: [['diario', 'Recap'], ['mese', 'Mese'], ['anno', 'Anno']] },
   note: { label: 'Note', icon: 'note', tabs: [['note', 'Note']] },
   ispira: { label: 'Ispirazioni', icon: 'image', tabs: [['bacheche', 'Bacheche'], ['video', 'Video']] },
 };
@@ -101,16 +102,17 @@ const params = new URLSearchParams(location.search);
 const S = {
   user: null,
   loaded: {},
-  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [], boards: [], vprojects: [], episodes: [], ygoals: [], accounts: [], moves: [],
+  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [], boards: [], vprojects: [], episodes: [], ygoals: [], accounts: [], moves: [], jpages: [],
 };
 const ui = {
-  tab: ['oggi', 'settimana', 'bonus', 'diario', 'mese', 'note', 'bacheche', 'video', 'anno', 'soldi'].includes(params.get('tab')) ? params.get('tab') : 'home',
+  tab: ['oggi', 'settimana', 'bonus', 'diario', 'mese', 'note', 'bacheche', 'video', 'anno', 'soldi', 'quaderno'].includes(params.get('tab')) ? params.get('tab') : 'home',
   day: romeParts().day,
   diaryDate: today(),
   month: thisMonth(),
   year: null, // anno dei propositi (si imposta all'avvio)
   mmonth: thisMonth(), // mese mostrato in Soldi
   mseg: null, // categoria evidenziata nel grafico
+  jpage: null, // pagina aperta del diario
   recap: null, // mese del recap aperto
   folder: null, // cartella delle note aperta
   note: null, // nota aperta ('new' = nuova, non ancora salvata)
@@ -153,6 +155,7 @@ onAuthStateChanged(auth, (user) => {
   listen('ygoals', (rows) => { S.ygoals = rows; });
   listen('accounts', (rows) => { S.accounts = rows; });
   listen('moves', (rows) => { S.moves = rows; });
+  listen('jpages', (rows) => { S.jpages = rows; });
   unsub.push(onSnapshot(ref('meta', 'state'), (snap) => {
     S.meta = snap.exists() ? snap.data() : {};
     S.loaded.meta = true;
@@ -293,6 +296,7 @@ function render() {
   // Mentre scrivi una nota non ridisegno la pagina (la tastiera resta ferma).
   if (S.user && ui.tab === 'note' && ui.note && document.activeElement && document.activeElement.id === 'note-text') return;
   if (S.user && ui.tab === 'video' && typingVideo()) return;
+  if (S.user && ui.tab === 'quaderno' && typingJournal()) return;
   // Conserva quello che stai scrivendo se la pagina si aggiorna.
   const a = document.activeElement;
   const keep = a && a.id && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') ? { id: a.id, v: a.value, s: a.selectionStart, e: a.selectionEnd } : null;
@@ -319,10 +323,11 @@ function render() {
     $app.innerHTML = '<p class="loading">WILD</p>';
   } else {
     $tabs.hidden = true;
-    const views = { oggi: viewOggi, settimana: viewSettimana, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders, bacheche: ui.board ? viewBoardShell : viewBoards, video: viewVideo, anno: viewAnno, soldi: viewMoney, home: viewHome };
+    const views = { oggi: viewOggi, settimana: viewSettimana, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders, bacheche: ui.board ? viewBoardShell : viewBoards, video: viewVideo, anno: viewAnno, soldi: viewMoney, quaderno: viewJournal, home: viewHome };
     $app.innerHTML = (ui.tab === 'home' || ui.board ? '' : topbar()) + (views[ui.tab] || viewHome)();
     if (inBoard) mountBoard(); else if (boardState.id) leaveBoard();
     if (ui.tab === 'video') growAll();
+    if (ui.tab === 'quaderno') journalAfterRender();
     renderAsk();
   }
   if (keep) {
@@ -334,9 +339,9 @@ function render() {
 // ---- Schermata iniziale e menu con tutte le voci
 const PAGES = [
   ['La giornata', [['oggi', '☀️', 'Oggi'], ['settimana', '🗓️', 'Settimana'], ['bonus', '⭐', 'Bonus']]],
-  ['Bilancio', [['diario', '📔', 'Diario'], ['mese', '🎯', 'Mese'], ['anno', '✨', 'Anno']]],
+  ['Bilancio', [['diario', '📋', 'Recap'], ['mese', '🎯', 'Mese'], ['anno', '✨', 'Anno']]],
   ['Soldi', [['soldi', '💶', 'Soldi']]],
-  ['Creatività', [['note', '📝', 'Note'], ['bacheche', '🖼️', 'Bacheche'], ['video', '🎬', 'Video']]],
+  ['Creatività', [['quaderno', '📓', 'Diario'], ['note', '📝', 'Note'], ['bacheche', '🖼️', 'Bacheche'], ['video', '🎬', 'Video']]],
 ];
 const pageOf = (tab) => PAGES.flatMap((g) => g[1]).find((x) => x[0] === tab) || ['home', '🏠', 'Wild'];
 function viewHome() {
@@ -485,7 +490,7 @@ function viewDiario() {
   const cur = S.diary[date] || {};
   const entries = Object.values(S.diary).filter((d) => (d.pos || d.neg || d.extra) && d.id !== date).sort((a, b) => b.id.localeCompare(a.id)).slice(0, 60);
   return `
-  <header><p class="eyebrow">Com'è andata</p><h1>Diario</h1></header>
+  <header><p class="eyebrow">Com'è andata oggi</p><h1>Recap</h1></header>
   <form class="card" data-f="diary">
     <div class="row" style="align-items:center">
       <label class="sr" for="d-date">Data</label>
@@ -748,7 +753,7 @@ function viewRecap() {
   <div class="card green"><span class="eyebrow pos">+ Cosa è andato bene</span>
     ${good.length ? `<ul class="list">${good.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
     ${posDays.length ? `<ul class="list">${posDays.map((d) => `<li><b>${short(d.id)}</b> ${esc(d.pos)}</li>`).join('')}</ul>` : ''}
-    ${!good.length && !posDays.length ? '<p class="hint">Ancora niente: scrivi il diario ogni sera e qui troverai tutto.</p>' : ''}
+    ${!good.length && !posDays.length ? '<p class="hint">Ancora niente: scrivi il recap ogni sera e qui troverai tutto.</p>' : ''}
   </div>
   ${extraDays.length ? `<div class="card amber"><span class="eyebrow plus">★ Cose in più che hai fatto</span>
     <ul class="list">${extraDays.map((d) => `<li><b>${short(d.id)}</b> ${esc(d.extra)}</li>`).join('')}</ul>
@@ -854,7 +859,7 @@ function renderSheet() {
       pushPart = '<p class="hint">Le notifiche sono bloccate. Riattivale dalle impostazioni del telefono (Notifiche → Wild).</p>';
     } else {
       pushPart = on
-        ? '<p class="hint">Attive: 08:00 la tua giornata, 22:30 il diario, e un avviso per ogni attività con orario.</p><button class="btn ghost" data-a="push-test">Mandami una notifica di prova</button><button class="btn ghost" data-a="push-on">Riattiva su questo dispositivo</button>'
+        ? '<p class="hint">Attive: 08:00 la tua giornata, 22:30 il recap della giornata, e un avviso per ogni attività con orario.</p><button class="btn ghost" data-a="push-test">Mandami una notifica di prova</button><button class="btn ghost" data-a="push-on">Riattiva su questo dispositivo</button>'
         : '<button class="btn" data-a="push-on">Attiva le notifiche</button>';
     }
     body = `<div class="panel">
@@ -893,7 +898,7 @@ document.addEventListener('click', async (ev) => {
   switch (a) {
     case 'menu': openSheet({ type: 'menu' }); break;
     case 'go': {
-      await flushNote(); await flushVideo();
+      await flushNote(); await flushVideo(); await flushJournal();
       if (ui.sheet) closeSheet();
       ui.note = null; ui.recap = null; ui.folder = null; ui.vproj = null; ui.vep = null; ui.board = null; ui.mseg = null;
       if (v === 'settimana' && ui.tab !== 'settimana') ui.day = weekDates().includes(today()) ? romeParts().day : 0;
@@ -1033,7 +1038,7 @@ document.addEventListener('click', async (ev) => {
     }
     case 'btext-color': { const f = $sheet.querySelector('form[data-f="btext"]'); if (f) ui.sheet.text = f.text.value; ui.sheet.color = v; renderSheet(); break; }
     case 'btext-del': { const tid = ui.sheet.id; closeSheet(); await deleteText(tid); break; }
-    default: if (!(await videoAction(a, v, el)) && !(await moneyAction(a, v, el))) await boardAction(a, v, el); break;
+    default: if (!(await videoAction(a, v, el)) && !(await moneyAction(a, v, el)) && !(await journalAction(a, v, el))) await boardAction(a, v, el); break;
   }
 });
 
@@ -1107,7 +1112,7 @@ document.addEventListener('submit', async (ev) => {
     const date = f.date.value || today();
     await setDoc(ref('diary', date), { pos: f.pos.value.trim(), neg: f.neg.value.trim(), extra: f.extra.value.trim(), updatedAt: serverTimestamp() }, { merge: true });
     document.activeElement && document.activeElement.blur();
-    toast('Diario salvato');
+    toast('Recap salvato');
     return;
   }
   if (kind === 'board') {
@@ -1167,7 +1172,7 @@ document.addEventListener('submit', async (ev) => {
 });
 
 function exportBackup() {
-  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks, folders: S.folders, notes: S.notes, boards: S.boards, vprojects: S.vprojects, episodes: S.episodes, ygoals: S.ygoals, accounts: S.accounts, moves: S.moves };
+  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks, folders: S.folders, notes: S.notes, boards: S.boards, vprojects: S.vprojects, episodes: S.episodes, ygoals: S.ygoals, accounts: S.accounts, moves: S.moves, jpages: S.jpages };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1177,6 +1182,7 @@ function exportBackup() {
 }
 
 initBoard({ S, ui, col, ref, db, auth, toast, openSheet, esc, ICON, api });
+initJournal({ S, ui, col, ref, toast, esc, ICON, render });
 initMoney({ S, ui, col, ref, db, toast, openSheet, closeSheet, renderSheet, esc, ICON, render, today, thisMonth, monthName, cap, dateLabel });
 initVideo({ S, ui, col, ref, db, toast, openSheet, closeSheet, esc, ICON, render, scheduleRender });
 
@@ -1186,9 +1192,9 @@ if ('serviceWorker' in navigator) {
   const hadController = !!navigator.serviceWorker.controller;
   let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || reloaded || ui.sheet || typingVideo() || (document.activeElement && document.activeElement.id === 'note-text')) return;
+    if (!hadController || reloaded || ui.sheet || typingVideo() || typingJournal() || (document.activeElement && document.activeElement.id === 'note-text')) return;
     reloaded = true;
-    Promise.all([flushNote(), flushVideo()]).finally(() => location.reload());
+    Promise.all([flushNote(), flushVideo(), flushJournal()]).finally(() => location.reload());
   });
   navigator.serviceWorker.register('/sw.js').then((r) => {
     // controllo aggiornamenti anche quando riapro l'app dallo sfondo
