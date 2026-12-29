@@ -348,24 +348,24 @@ function viewHome() {
     <button class="icon-btn" data-a="settings" aria-label="Impostazioni">${ICON.gear}</button>
   </header>
   <div class="home-list">
-    ${PAGES.flatMap((g) => g[1]).map(([t, emo, label]) => `<button class="home-item" data-a="go" data-v="${t}"><span class="home-ic">${emo}</span><b>${label}</b></button>`).join('')}
+    ${PAGES.flatMap((g) => g[1]).map(([t, , label]) => `<button class="home-item" data-a="go" data-v="${t}"><b>${label}</b></button>`).join('')}
   </div>`;
 }
 function topbar() {
-  const [, emo, label] = pageOf(ui.tab);
+  const [, , label] = pageOf(ui.tab);
   return `<nav class="topbar">
     <button class="tb-home" data-a="go" data-v="home" aria-label="Torna all’inizio">Wild</button>
-    <span class="tb-title">${emo} ${label}</span>
+    <span class="tb-title">${label}</span>
     <button class="icon-btn tb-menu" data-a="menu" aria-label="Apri il menu">⋯</button>
   </nav>`;
 }
 function menuSheet() {
   return `<div class="panel menu-panel">
     <div class="kv" style="align-items:center"><h2>Menu</h2><button class="icon-btn" data-a="close" aria-label="Chiudi">✕</button></div>
-    <button class="menu-item ${ui.tab === 'home' ? 'on' : ''}" data-a="go" data-v="home"><span>🏠</span>Inizio</button>
-    ${PAGES.map(([g, items]) => `<p class="menu-group">${g}</p>${items.map(([t, emo, label]) => `<button class="menu-item ${ui.tab === t ? 'on' : ''}" data-a="go" data-v="${t}"><span>${emo}</span>${label}</button>`).join('')}`).join('')}
+    <button class="menu-item ${ui.tab === 'home' ? 'on' : ''}" data-a="go" data-v="home">Inizio</button>
+    ${PAGES.map(([g, items]) => `<p class="menu-group">${g}</p>${items.map(([t, , label]) => `<button class="menu-item ${ui.tab === t ? 'on' : ''}" data-a="go" data-v="${t}">${label}</button>`).join('')}`).join('')}
     <p class="menu-group">Altro</p>
-    <button class="menu-item" data-a="settings"><span>⚙️</span>Impostazioni</button>
+    <button class="menu-item" data-a="settings">Impostazioni</button>
   </div>`;
 }
 
