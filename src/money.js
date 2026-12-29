@@ -1,0 +1,306 @@
+// Wild – Soldi: quanto hai, quanto spendi e quanto butti.
+import { doc, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp } from 'firebase/firestore';
+
+let C = null; // dipendenze passate da app.js
+export function initMoney(ctx) { C = ctx; }
+
+// Categorie delle spese: colori nell'ordine fisso della palette (scuro), controllati con il validatore
+export const OUT = [
+  ['benzina', '⛽', 'Benzina', '#338ced'],
+  ['abbonamenti', '🔁', 'Abbonamenti', '#e76624'],
+  ['spesa', '🛒', 'Cibo e spesa', '#00a888'],
+  ['uscite', '🍕', 'Uscite e svago', '#d28e05'],
+  ['shopping', '🛍️', 'Shopping', '#e24d8b'],
+  ['casa', '🏠', 'Casa e bollette', '#0aac23'],
+  ['salute', '💊', 'Salute', '#9887ef'],
+  ['altro', '📦', 'Altro', '#eb6263'],
+];
+export const IN = [
+  ['stipendio', '💼', 'Stipendio'],
+  ['regalo', '🎁', 'Regalo'],
+  ['vendita', '🏷️', 'Vendita'],
+  ['altro', '➕', 'Altro'],
+];
+const outCat = (k) => OUT.find((c) => c[0] === k) || OUT[7];
+const inCat = (k) => IN.find((c) => c[0] === k) || IN[3];
+const KINDS = { cash: '💶', bank: '🏦', other: '💳' };
+
+const fmt = (cents, sign) => {
+  const s = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(Math.abs(cents) / 100);
+  if (!sign) return cents < 0 ? `−${s}` : s;
+  return `${cents < 0 ? '−' : '+'}${s}`;
+};
+export const euro = (c) => fmt(c);
+const parseAmount = (s) => {
+  const t = String(s || '').replace(/[€\s]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
+  const n = Number(t);
+  return Number.isFinite(n) ? Math.round(n * 100) : NaN;
+};
+const toInput = (cents) => (cents / 100).toFixed(2).replace('.', ',').replace(/,00$/, '');
+
+const accounts = () => [...C.S.accounts].sort((a, b) => (a.order ?? 9) - (b.order ?? 9) || (a.createdMs || 0) - (b.createdMs || 0));
+export function balance(acc) {
+  let b = acc.start || 0;
+  for (const m of C.S.moves) {
+    if (m.type === 'out' && m.acc === acc.id) b -= m.amount;
+    else if (m.type === 'in' && m.acc === acc.id) b += m.amount;
+    else if (m.type === 'move') { if (m.acc === acc.id) b -= m.amount; if (m.to === acc.id) b += m.amount; }
+  }
+  return b;
+}
+export const totalMoney = () => C.S.accounts.reduce((s, a) => s + balance(a), 0);
+export function monthStats(m) {
+  const list = C.S.moves.filter((x) => (x.date || '').slice(0, 7) === m);
+  const out = list.filter((x) => x.type === 'out');
+  const spent = out.reduce((s, x) => s + x.amount, 0);
+  const income = list.filter((x) => x.type === 'in').reduce((s, x) => s + x.amount, 0);
+  const wasted = out.filter((x) => x.wasted);
+  const byCat = OUT.map((c) => ({ cat: c, sum: out.filter((x) => outCat(x.cat)[0] === c[0]).reduce((s, x) => s + x.amount, 0) })).filter((x) => x.sum > 0).sort((a, b) => b.sum - a.sum);
+  return { list, spent, income, wasted, wastedSum: wasted.reduce((s, x) => s + x.amount, 0), byCat };
+}
+
+// Conti iniziali: contanti e conto in banca
+let seeding = false;
+export async function seedMoney() {
+  const { S } = C;
+  if (seeding || !S.loaded.accounts || !S.meta || S.meta.moneySeeded || S.accounts.length) return;
+  seeding = true;
+  try {
+    const b = writeBatch(C.db);
+    b.set(doc(C.col('accounts')), { name: 'Contanti', kind: 'cash', start: 0, order: 0, createdMs: Date.now() });
+    b.set(doc(C.col('accounts')), { name: 'Conto in banca', kind: 'bank', start: 0, order: 1, createdMs: Date.now() + 1 });
+    b.set(C.ref('meta', 'state'), { moneySeeded: true }, { merge: true });
+    await b.commit();
+  } finally { seeding = false; }
+}
+
+// ---------------------------------------------------------------- grafico rotondo
+function donut(st, sel) {
+  const R = 74; const W = 24; const L = 2 * Math.PI * R; const GAP = st.byCat.length > 1 ? 3 : 0;
+  let off = 0;
+  const segs = st.byCat.map(({ cat, sum }) => {
+    const len = (sum / st.spent) * L;
+    const dash = Math.max(0.5, len - GAP);
+    const s = `<circle class="dseg ${sel && sel !== cat[0] ? 'dim' : ''}" data-a="m-seg" data-v="${cat[0]}" cx="100" cy="100" r="${R}" fill="none" stroke="${cat[3]}" stroke-width="${W}" stroke-dasharray="${dash} ${L - dash}" stroke-dashoffset="${-off}" transform="rotate(-90 100 100)"><title>${cat[2]}: ${euro(sum)}</title></circle>`;
+    off += len;
+    return s;
+  }).join('');
+  const one = sel && st.byCat.find((x) => x.cat[0] === sel);
+  const center = one
+    ? `<text x="100" y="92" class="d-sub">${one.cat[1]} ${C.esc(one.cat[2])}</text><text x="100" y="118" class="d-big">${euro(one.sum)}</text><text x="100" y="138" class="d-sub">${Math.round((one.sum / st.spent) * 100)}% delle spese</text>`
+    : `<text x="100" y="94" class="d-sub">Speso</text><text x="100" y="120" class="d-big">${euro(st.spent)}</text>`;
+  return `<svg class="donut" viewBox="0 0 200 200" role="img" aria-label="Spese del mese divise per categoria">
+    <circle cx="100" cy="100" r="${R}" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="${W}"/>${segs}${center}</svg>`;
+}
+
+// ---------------------------------------------------------------- pagina
+export function viewMoney() {
+  const { esc, ui } = C;
+  const m = ui.mmonth;
+  const st = monthStats(m);
+  const accs = accounts();
+  const tot = totalMoney();
+  const accName = (id) => (C.S.accounts.find((a) => a.id === id) || {}).name || '—';
+  const days = [...new Set(st.list.map((x) => x.date))].sort().reverse();
+  const isCur = m === C.thisMonth();
+  return `
+  <header class="head">
+    <div><p class="eyebrow">I tuoi soldi</p><h1>Soldi</h1></div>
+  </header>
+  <div class="card amber">
+    <div class="kv" style="align-items:baseline"><span class="eyebrow" style="color:var(--amber)">Totale che hai</span><span class="big" style="font-size:34px">${euro(tot)}</span></div>
+    ${accs.map((a) => `<button class="kv acc-row" data-a="m-acc" data-id="${a.id}"><span>${KINDS[a.kind] || '💳'} ${esc(a.name)}</span><b class="${balance(a) < 0 ? 'neg' : ''}">${euro(balance(a))}</b></button>`).join('')}
+    <button class="link-btn" data-a="m-acc-new">+ Aggiungi un conto o una carta</button>
+  </div>
+  <div class="m-actions">
+    <button class="btn m-out" data-a="m-new" data-v="out">− Spesa</button>
+    <button class="btn m-in" data-a="m-new" data-v="in">+ Entrata</button>
+    <button class="btn ghost" data-a="m-new" data-v="move" aria-label="Sposta soldi tra conti">⇄</button>
+  </div>
+  <header class="head" style="margin-top:6px">
+    <div><p class="eyebrow">${isCur ? 'Questo mese' : 'Mese'}</p><h2 class="m-month">${C.cap(C.monthName(m))}</h2></div>
+    <div class="monthnav">
+      <button class="icon-btn" data-a="m-month" data-v="-1" aria-label="Mese precedente">${C.ICON.left}</button>
+      <button class="icon-btn" data-a="m-month" data-v="1" aria-label="Mese successivo">${C.ICON.right}</button>
+    </div>
+  </header>
+  ${st.spent ? `<div class="card">
+    ${donut(st, ui.mseg)}
+    <p class="hint" style="text-align:center;margin-top:-4px">Tocca una parte del grafico o una voce per vederla da sola.</p>
+    <div class="legend">${st.byCat.map(({ cat, sum }) => `<button class="leg ${ui.mseg === cat[0] ? 'on' : ''}" data-a="m-seg" data-v="${cat[0]}">
+      <i style="background:${cat[3]}"></i><span>${cat[1]} ${esc(cat[2])}</span><b>${euro(sum)}</b><small>${Math.round((sum / st.spent) * 100)}%</small></button>`).join('')}</div>
+  </div>` : `<div class="card"><p class="hint" style="text-align:center">Nessuna spesa in ${C.monthName(m)}. Tocca “− Spesa” per segnare la prima.</p></div>`}
+  <div class="card">
+    <div class="kv"><span>Entrate</span><b class="pos">${fmt(st.income, true)}</b></div>
+    <div class="kv"><span>Uscite</span><b>${fmt(-st.spent, true)}</b></div>
+    <div class="kv" style="border-top:1px solid var(--line);padding-top:10px"><span>${st.income - st.spent >= 0 ? 'Ti sono rimasti' : 'Hai speso più di quanto è entrato'}</span><b class="${st.income - st.spent < 0 ? 'neg' : 'pos'}">${fmt(st.income - st.spent, true)}</b></div>
+  </div>
+  <div class="card coral">
+    <div class="kv" style="align-items:baseline"><span class="eyebrow neg">🗑️ Soldi buttati</span><span class="big" style="font-size:26px;color:var(--text)">${euro(st.wastedSum)}</span></div>
+    <p class="hint">${st.wasted.length ? `${st.wasted.length} ${st.wasted.length === 1 ? 'spesa che potevi evitare' : 'spese che potevi evitare'}${st.spent ? ` · ${Math.round((st.wastedSum / st.spent) * 100)}% di tutto quello che hai speso` : ''}.` : 'Quando segni una spesa inutile, attiva “Soldi buttati”: qui vedi quanto ti costano.'}</p>
+    ${st.wasted.length ? `<ul class="list">${st.wasted.sort((a, b) => b.amount - a.amount).slice(0, 5).map((x) => `<li>${esc(x.note || outCat(x.cat)[2])} · <b>${euro(x.amount)}</b></li>`).join('')}</ul>` : ''}
+  </div>
+  <section class="section">
+    <div class="section-head"><h2>MOVIMENTI</h2><small>${st.list.length || ''}</small></div>
+    ${days.length ? days.map((d) => `<div class="m-day"><p class="m-date">${esc(C.dateLabel(d))}</p>
+      ${st.list.filter((x) => x.date === d).sort((a, b) => (b.createdMs || 0) - (a.createdMs || 0)).map((x) => {
+        const c = x.type === 'out' ? outCat(x.cat) : x.type === 'in' ? inCat(x.cat) : ['move', '⇄', 'Spostamento'];
+        const sub = x.type === 'move' ? `${esc(accName(x.acc))} → ${esc(accName(x.to))}` : `${esc(c[2])} · ${esc(accName(x.acc))}`;
+        return `<button class="item m-row" data-a="m-edit" data-id="${x.id}">
+          <span class="m-ic">${c[1]}</span>
+          <span class="m-tx"><b>${esc(x.note || c[2])}${x.wasted ? ' <span class="m-waste">buttati</span>' : ''}</b><small>${sub}</small></span>
+          <b class="m-amt ${x.type === 'in' ? 'pos' : ''}">${x.type === 'move' ? euro(x.amount) : fmt(x.type === 'in' ? x.amount : -x.amount, true)}</b></button>`;
+      }).join('')}</div>`).join('') : '<p class="empty">Nessun movimento in questo mese.</p>'}
+  </section>`;
+}
+
+// ---------------------------------------------------------------- fogli (aggiungi / modifica)
+export function moneySheet(s) {
+  const { esc } = C;
+  if (s.type === 'mmove') {
+    const accs = accounts();
+    const t = s.mtype;
+    const cats = t === 'out' ? OUT : IN;
+    return `<form class="panel" data-f="mmove">
+      <h2>${s.id ? 'Modifica' : t === 'out' ? 'Nuova spesa' : t === 'in' ? 'Nuova entrata' : 'Sposta soldi'}</h2>
+      ${s.id ? '' : `<div class="seg seg3" role="group" aria-label="Tipo">
+        <button type="button" data-a="m-type" data-v="out" class="${t === 'out' ? 'on' : ''}">Spesa</button>
+        <button type="button" data-a="m-type" data-v="in" class="${t === 'in' ? 'on' : ''}">Entrata</button>
+        <button type="button" data-a="m-type" data-v="move" class="${t === 'move' ? 'on' : ''}">Sposta</button></div>`}
+      <div><label class="lbl" for="m-amount">Quanto</label><input class="field m-amount" id="m-amount" name="amount" value="${esc(s.amount)}" inputmode="decimal" autocomplete="off" placeholder="0,00 €" required></div>
+      ${t === 'move' ? `
+        <div><span class="lbl">Da</span><div class="chips">${accs.map((a) => `<button type="button" data-a="m-pick" data-v="acc:${a.id}" class="chip ${s.acc === a.id ? 'on' : ''}">${KINDS[a.kind] || '💳'} ${esc(a.name)}</button>`).join('')}</div></div>
+        <div><span class="lbl">A</span><div class="chips">${accs.map((a) => `<button type="button" data-a="m-pick" data-v="to:${a.id}" class="chip ${s.to === a.id ? 'on' : ''}">${KINDS[a.kind] || '💳'} ${esc(a.name)}</button>`).join('')}</div>
+        <p class="hint" style="margin-top:6px">Es. quando prelevi al bancomat: dal conto ai contanti.</p></div>`
+      : `<div><span class="lbl">${t === 'out' ? 'Per cosa' : 'Da dove'}</span><div class="chips">${cats.map((c) => `<button type="button" data-a="m-pick" data-v="cat:${c[0]}" class="chip ${s.cat === c[0] ? 'on' : ''}">${c[1]} ${esc(c[2])}</button>`).join('')}</div></div>
+        <div><span class="lbl">${t === 'out' ? 'Pagato con' : 'Finiti in'}</span><div class="chips">${accs.map((a) => `<button type="button" data-a="m-pick" data-v="acc:${a.id}" class="chip ${s.acc === a.id ? 'on' : ''}">${KINDS[a.kind] || '💳'} ${esc(a.name)}</button>`).join('')}</div></div>`}
+      <div class="row">
+        <div class="grow"><label class="lbl" for="m-note">Nota (facoltativa)</label><input class="field" id="m-note" name="note" value="${esc(s.note)}" maxlength="80" autocomplete="off" placeholder="${t === 'out' ? 'Es. Netflix, pieno Esso…' : 'Es. stipendio dicembre'}"></div>
+        <div style="width:140px"><label class="lbl" for="m-date">Giorno</label><input class="field" id="m-date" name="date" type="date" value="${esc(s.date)}"></div>
+      </div>
+      ${t === 'out' ? `<button type="button" class="waste-toggle ${s.wasted ? 'on' : ''}" data-a="m-waste" aria-pressed="${!!s.wasted}">
+        <span class="check square ${s.wasted ? 'on' : ''}"><span>${C.ICON.check}</span></span>
+        <span><b>🗑️ Soldi buttati</b><small>Una spesa inutile, che potevi evitare</small></span></button>` : ''}
+      <p class="err" id="m-err"></p>
+      <button class="btn" type="submit">Salva</button>
+      ${s.id ? '<button class="btn danger" type="button" data-a="m-del">Elimina</button>' : ''}
+      <button class="btn ghost" type="button" data-a="close">Annulla</button>
+    </form>`;
+  }
+  if (s.type === 'macc') {
+    const used = s.id && C.S.moves.some((x) => x.acc === s.id || x.to === s.id);
+    return `<form class="panel" data-f="macc">
+      <h2>${s.id ? 'Conto' : 'Nuovo conto'}</h2>
+      <div><label class="lbl" for="ma-name">Nome</label><input class="field" id="ma-name" name="name" value="${esc(s.name)}" required maxlength="40" autocomplete="off" placeholder="Es. Carta prepagata, Salvadanaio"></div>
+      <div><span class="lbl">Tipo</span><div class="seg seg3">
+        <button type="button" data-a="m-kind" data-v="cash" class="${s.kind === 'cash' ? 'on' : ''}">💶 Contanti</button>
+        <button type="button" data-a="m-kind" data-v="bank" class="${s.kind === 'bank' ? 'on' : ''}">🏦 Banca</button>
+        <button type="button" data-a="m-kind" data-v="other" class="${s.kind === 'other' ? 'on' : ''}">💳 Altro</button></div></div>
+      <div><label class="lbl" for="ma-now">Quanto c’è adesso</label><input class="field m-amount" id="ma-now" name="now" value="${esc(s.now)}" inputmode="decimal" autocomplete="off" placeholder="0,00 €">
+        <p class="hint" style="margin-top:6px">Scrivi i soldi che hai davvero ora: Wild da qui in poi li tiene aggiornati con le spese e le entrate.</p></div>
+      <p class="err" id="m-err"></p>
+      <button class="btn" type="submit">Salva</button>
+      ${s.id ? `<button class="btn danger" type="button" data-a="m-acc-del">${used ? 'Elimina conto e i suoi movimenti' : 'Elimina conto'}</button>` : ''}
+      <button class="btn ghost" type="button" data-a="close">Annulla</button>
+    </form>`;
+  }
+  return null;
+}
+
+function keepForm() {
+  const f = document.querySelector('form[data-f="mmove"], form[data-f="macc"]');
+  if (!f) return;
+  const s = C.ui.sheet;
+  if (f.amount) s.amount = f.amount.value;
+  if (f.note) s.note = f.note.value;
+  if (f.date) s.date = f.date.value;
+  if (f.name) s.name = f.name.value;
+  if (f.now) s.now = f.now.value;
+}
+
+export async function moneyAction(a, v, el) {
+  const { ui, S } = C;
+  switch (a) {
+    case 'm-month': { const [y, mo] = ui.mmonth.split('-').map(Number); const d = new Date(Date.UTC(y, mo - 1 + (Number(v) > 0 ? 1 : -1), 1)); ui.mmonth = d.toISOString().slice(0, 7); ui.mseg = null; C.render(); return true; }
+    case 'm-seg': ui.mseg = ui.mseg === v ? null : v; C.render(); return true;
+    case 'm-new': {
+      const accs = accounts();
+      const cash = accs.find((x) => x.kind === 'cash') || accs[0];
+      const bank = accs.find((x) => x.kind === 'bank') || accs[1] || accs[0];
+      C.openSheet({ type: 'mmove', id: null, mtype: v, amount: '', cat: v === 'in' ? 'stipendio' : 'altro', acc: v === 'move' ? bank && bank.id : (v === 'in' ? bank : cash) && (v === 'in' ? bank : cash).id, to: cash && cash.id, note: '', date: C.today(), wasted: false });
+      setTimeout(() => { const i = document.getElementById('m-amount'); if (i) i.focus(); }, 80);
+      return true;
+    }
+    case 'm-type': { keepForm(); const s = ui.sheet; s.mtype = v; s.cat = v === 'in' ? 'stipendio' : 'altro'; C.renderSheet(); return true; }
+    case 'm-pick': { keepForm(); const [k, val] = v.split(':'); ui.sheet[k] = val; C.renderSheet(); return true; }
+    case 'm-waste': keepForm(); ui.sheet.wasted = !ui.sheet.wasted; C.renderSheet(); return true;
+    case 'm-kind': keepForm(); ui.sheet.kind = v; C.renderSheet(); return true;
+    case 'm-edit': {
+      const x = S.moves.find((m) => m.id === el.dataset.id); if (!x) return true;
+      C.openSheet({ type: 'mmove', id: x.id, mtype: x.type, amount: toInput(x.amount), cat: x.cat, acc: x.acc, to: x.to, note: x.note || '', date: x.date, wasted: !!x.wasted });
+      return true;
+    }
+    case 'm-del': {
+      if (!confirm('Eliminare questo movimento?')) return true;
+      const id = ui.sheet.id; C.closeSheet();
+      await deleteDoc(C.ref('moves', id)); C.toast('Eliminato');
+      return true;
+    }
+    case 'm-acc': { const acc = S.accounts.find((x) => x.id === el.dataset.id); if (acc) C.openSheet({ type: 'macc', id: acc.id, name: acc.name, kind: acc.kind || 'other', now: toInput(balance(acc)) }); return true; }
+    case 'm-acc-new': C.openSheet({ type: 'macc', id: null, name: '', kind: 'other', now: '' }); return true;
+    case 'm-acc-del': {
+      const id = ui.sheet.id; const acc = S.accounts.find((x) => x.id === id); if (!acc) return true;
+      const moves = S.moves.filter((x) => x.acc === id || x.to === id);
+      if (!confirm(moves.length ? `Eliminare “${acc.name}” e i suoi ${moves.length} movimenti?` : `Eliminare “${acc.name}”?`)) return true;
+      C.closeSheet();
+      const b = writeBatch(C.db);
+      moves.forEach((x) => b.delete(C.ref('moves', x.id)));
+      b.delete(C.ref('accounts', id));
+      await b.commit();
+      return true;
+    }
+    default: return false;
+  }
+}
+
+export async function moneySubmit(kind, f) {
+  const { ui, S } = C;
+  const err = (t) => { const e = document.getElementById('m-err'); if (e) e.textContent = t; };
+  if (kind === 'mmove') {
+    keepForm();
+    const s = ui.sheet;
+    const amount = parseAmount(s.amount);
+    if (!(amount > 0)) { err('Scrivi quanto, per esempio 12,50'); return true; }
+    if (!s.acc) { err('Scegli il conto'); return true; }
+    if (s.mtype === 'move' && (!s.to || s.to === s.acc)) { err('Scegli due conti diversi'); return true; }
+    const data = { type: s.mtype, amount, acc: s.acc, date: s.date || C.today(), note: (s.note || '').trim(),
+      ...(s.mtype === 'move' ? { to: s.to, cat: '' } : { cat: s.cat, to: '' }), wasted: s.mtype === 'out' && !!s.wasted, updatedMs: Date.now() };
+    C.closeSheet();
+    if (s.id) await updateDoc(C.ref('moves', s.id), data);
+    else {
+      const r = doc(C.col('moves'));
+      await setDoc(r, { ...data, createdMs: Date.now(), createdAt: serverTimestamp() });
+      C.toast(s.mtype === 'out' ? `Spesa di ${euro(amount)} segnata` : s.mtype === 'in' ? `Entrata di ${euro(amount)} segnata` : 'Soldi spostati');
+    }
+    if (data.date.slice(0, 7) !== ui.mmonth) { ui.mmonth = data.date.slice(0, 7); C.render(); }
+    return true;
+  }
+  if (kind === 'macc') {
+    keepForm();
+    const s = ui.sheet;
+    const name = (s.name || '').trim();
+    if (!name) { err('Scrivi un nome'); return true; }
+    const now = s.now === '' ? 0 : parseAmount(s.now);
+    if (Number.isNaN(now)) { err('Scrivi una cifra, per esempio 250'); return true; }
+    C.closeSheet();
+    if (s.id) {
+      const acc = S.accounts.find((x) => x.id === s.id);
+      const start = (acc.start || 0) + (now - balance(acc));
+      await updateDoc(C.ref('accounts', s.id), { name, kind: s.kind, start });
+    } else {
+      await setDoc(doc(C.col('accounts')), { name, kind: s.kind, start: now, order: S.accounts.length, createdMs: Date.now() });
+    }
+    return true;
+  }
+  return false;
+}

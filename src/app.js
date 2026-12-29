@@ -14,6 +14,7 @@ import {
   initBoard, viewBoards, viewBoardShell, mountBoard, leaveBoard, syncBoard, boardState, boardAction,
   saveText, deleteText, deleteBoard, createBoard, PEN_COLORS,
 } from './board.js';
+import { initMoney, viewMoney, moneyAction, moneySheet, moneySubmit, seedMoney, monthStats, euro } from './money.js';
 import { initVideo, viewVideo, videoAction, videoSheet, videoSubmit, flushVideo, typingVideo, growAll } from './video.js';
 
 // ---------------------------------------------------------------- utilità
@@ -100,14 +101,16 @@ const params = new URLSearchParams(location.search);
 const S = {
   user: null,
   loaded: {},
-  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [], boards: [], vprojects: [], episodes: [], ygoals: [],
+  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [], boards: [], vprojects: [], episodes: [], ygoals: [], accounts: [], moves: [],
 };
 const ui = {
-  tab: ['oggi', 'settimana', 'bonus', 'diario', 'mese', 'note', 'bacheche', 'video', 'anno'].includes(params.get('tab')) ? params.get('tab') : 'oggi',
+  tab: ['oggi', 'settimana', 'bonus', 'diario', 'mese', 'note', 'bacheche', 'video', 'anno', 'soldi'].includes(params.get('tab')) ? params.get('tab') : 'home',
   day: romeParts().day,
   diaryDate: today(),
   month: thisMonth(),
   year: null, // anno dei propositi (si imposta all'avvio)
+  mmonth: thisMonth(), // mese mostrato in Soldi
+  mseg: null, // categoria evidenziata nel grafico
   recap: null, // mese del recap aperto
   folder: null, // cartella delle note aperta
   note: null, // nota aperta ('new' = nuova, non ancora salvata)
@@ -148,6 +151,8 @@ onAuthStateChanged(auth, (user) => {
   listen('vprojects', (rows) => { S.vprojects = rows; });
   listen('episodes', (rows) => { S.episodes = rows; });
   listen('ygoals', (rows) => { S.ygoals = rows; });
+  listen('accounts', (rows) => { S.accounts = rows; });
+  listen('moves', (rows) => { S.moves = rows; });
   unsub.push(onSnapshot(ref('meta', 'state'), (snap) => {
     S.meta = snap.exists() ? snap.data() : {};
     S.loaded.meta = true;
@@ -159,6 +164,7 @@ onAuthStateChanged(auth, (user) => {
 function afterData(name) {
   if (S.loaded.tasks && S.loaded.meta) maybeReset();
   if (S.loaded.folders && S.loaded.meta) seedFolders();
+  if (S.loaded.accounts && S.loaded.meta) seedMoney();
   if (name === 'tasks' || name === 'diary' || name === 'meta') scheduleSync();
   scheduleRender();
 }
@@ -312,12 +318,9 @@ function render() {
     $tabs.hidden = true;
     $app.innerHTML = '<p class="loading">WILD</p>';
   } else {
-    $tabs.hidden = false;
-    const cur = sectionOf(ui.tab);
-    $tabs.innerHTML = Object.entries(SECTIONS).map(([k, sec]) =>
-      `<button data-a="section" data-v="${k}" class="${cur === k ? 'on' : ''}" ${cur === k ? 'aria-current="page"' : ''}>${ICON[sec.icon]}${sec.label}</button>`).join('');
-    const views = { oggi: viewOggi, settimana: viewSettimana, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders, bacheche: ui.board ? viewBoardShell : viewBoards, video: viewVideo, anno: viewAnno };
-    $app.innerHTML = (ui.recap || ui.folder || ui.board || (ui.tab === 'video' && ui.vproj) ? '' : subnav()) + views[ui.tab]();
+    $tabs.hidden = true;
+    const views = { oggi: viewOggi, settimana: viewSettimana, bonus: viewBonus, diario: viewDiario, mese: ui.recap ? viewRecap : viewMese, note: ui.note ? viewNote : ui.folder ? viewFolder : viewFolders, bacheche: ui.board ? viewBoardShell : viewBoards, video: viewVideo, anno: viewAnno, soldi: viewMoney, home: viewHome };
+    $app.innerHTML = (ui.tab === 'home' || ui.board ? '' : topbar()) + (views[ui.tab] || viewHome)();
     if (inBoard) mountBoard(); else if (boardState.id) leaveBoard();
     if (ui.tab === 'video') growAll();
     renderAsk();
@@ -326,6 +329,65 @@ function render() {
     const el = document.getElementById(keep.id);
     if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.e); } catch (_) { /* date/time */ } }
   }
+}
+
+// ---- Schermata iniziale e menu con tutte le voci
+const PAGES = [
+  ['La giornata', [['oggi', '☀️', 'Oggi'], ['settimana', '🗓️', 'Settimana'], ['bonus', '⭐', 'Bonus']]],
+  ['Bilancio', [['diario', '📔', 'Diario'], ['mese', '🎯', 'Mese'], ['anno', '✨', 'Anno']]],
+  ['Soldi', [['soldi', '💶', 'Soldi']]],
+  ['Creatività', [['note', '📝', 'Note'], ['bacheche', '🖼️', 'Bacheche'], ['video', '🎬', 'Video']]],
+];
+const pageOf = (tab) => PAGES.flatMap((g) => g[1]).find((x) => x[0] === tab) || ['home', '🏠', 'Wild'];
+function pageInfo(tab) {
+  const p = romeParts();
+  if (tab === 'oggi') {
+    const list = S.tasks.filter((t) => t.day === p.day); const left = list.filter((t) => !t.done).length;
+    return !list.length ? 'Niente in programma' : left ? `Ti ${left === 1 ? 'resta' : 'restano'} ${left} ${left === 1 ? 'cosa' : 'cose'} da fare` : 'Tutto fatto ✓';
+  }
+  if (tab === 'settimana') return 'Programma i 7 giorni';
+  if (tab === 'bonus') return S.bonus.length ? `${S.bonus.length} ${S.bonus.length === 1 ? 'cosa' : 'cose'} in più` : 'Le cose extra, se avanza tempo';
+  if (tab === 'diario') { const d = S.diary[today()]; return d && (d.pos || d.neg || d.extra) ? 'Oggi l’hai già scritto ✓' : 'Com’è andata oggi?'; }
+  if (tab === 'mese') { const g = S.goals.filter((x) => x.month === thisMonth()); return g.length ? `${g.filter((x) => x.done).length} di ${g.length} obiettivi di ${monthName(thisMonth())}` : `Obiettivi di ${monthName(thisMonth())}`; }
+  if (tab === 'anno') { const y = String(ui.year); const g = S.ygoals.filter((x) => x.year === y); return g.length ? `${g.filter((x) => x.done).length} di ${g.length} propositi del ${y}` : `Propositi del ${y}`; }
+  if (tab === 'soldi') { const st = monthStats(thisMonth()); return st.spent ? `Speso a ${monthName(thisMonth())}: ${euro(st.spent)}` : 'Quanto hai e quanto spendi'; }
+  if (tab === 'note') return `${S.notes.length} ${S.notes.length === 1 ? 'nota' : 'note'}`;
+  if (tab === 'bacheche') return S.boards.length ? `${S.boards.length} ${S.boards.length === 1 ? 'bacheca' : 'bacheche'}` : 'Foto, disegni e idee';
+  if (tab === 'video') return S.vprojects.length ? `${S.vprojects.length} ${S.vprojects.length === 1 ? 'idea video' : 'idee video'}` : 'Idee, riprese e script';
+  return '';
+}
+function viewHome() {
+  const p = romeParts();
+  const h = Number(p.hhmm.slice(0, 2));
+  const hello = h < 5 ? 'Buonanotte' : h < 13 ? 'Buongiorno' : h < 18 ? 'Buon pomeriggio' : 'Buonasera';
+  return `
+  <header class="head">
+    <div><p class="eyebrow">${esc(dateLabel(p.date))}</p><h1>${hello}</h1></div>
+    <button class="icon-btn" data-a="settings" aria-label="Impostazioni">${ICON.gear}</button>
+  </header>
+  <p class="lead" style="margin-top:-8px;font-size:16px;color:#C9CFDD">Cosa vuoi fare?</p>
+  ${PAGES.map(([g, items]) => `<section class="section home-group">
+    <div class="section-head"><h2>${g.toUpperCase()}</h2></div>
+    ${items.map(([t, emo, label]) => `<button class="home-item" data-a="go" data-v="${t}">
+      <span class="home-ic">${emo}</span><span class="home-tx"><b>${label}</b><small>${esc(pageInfo(t))}</small></span><span class="side">${ICON.right}</span></button>`).join('')}
+  </section>`).join('')}`;
+}
+function topbar() {
+  const [, emo, label] = pageOf(ui.tab);
+  return `<nav class="topbar">
+    <button class="tb-home" data-a="go" data-v="home" aria-label="Torna all’inizio">Wild</button>
+    <span class="tb-title">${emo} ${label}</span>
+    <button class="icon-btn tb-menu" data-a="menu" aria-label="Apri il menu">⋯</button>
+  </nav>`;
+}
+function menuSheet() {
+  return `<div class="panel menu-panel">
+    <div class="kv" style="align-items:center"><h2>Menu</h2><button class="icon-btn" data-a="close" aria-label="Chiudi">✕</button></div>
+    <button class="menu-item ${ui.tab === 'home' ? 'on' : ''}" data-a="go" data-v="home"><span>🏠</span>Inizio</button>
+    ${PAGES.map(([g, items]) => `<p class="menu-group">${g}</p>${items.map(([t, emo, label]) => `<button class="menu-item ${ui.tab === t ? 'on' : ''}" data-a="go" data-v="${t}"><span>${emo}</span>${label}</button>`).join('')}`).join('')}
+    <p class="menu-group">Altro</p>
+    <button class="menu-item" data-a="settings"><span>⚙️</span>Impostazioni</button>
+  </div>`;
 }
 
 // ---- Accesso
@@ -374,7 +436,6 @@ function viewOggi() {
   return `
   <header class="head">
     <div><p class="eyebrow">${esc(dateLabel(p.date))}</p><h1>${hello}</h1></div>
-    <button class="icon-btn" data-a="settings" aria-label="Impostazioni">${ICON.gear}</button>
   </header>
   <p class="lead" style="margin-top:-8px;font-size:16px;color:#C9CFDD">${summary}</p>
   <section class="section">
@@ -398,7 +459,6 @@ function viewSettimana() {
   return `
   <header class="head">
     <div><p class="eyebrow">${todayIdx < 0 ? `Prossima settimana · ${Number(dates[0].slice(8, 10))}–${Number(dates[6].slice(8, 10))} ${MONTHS[Number(dates[6].slice(5, 7)) - 1]}` : 'Programma la settimana'}</p><h1>${DAYS[sel]}${sel === todayIdx ? ' · oggi' : ''}</h1></div>
-    <button class="icon-btn" data-a="settings" aria-label="Impostazioni">${ICON.gear}</button>
   </header>
   <div class="week" role="group" aria-label="Giorni della settimana">
     ${dates.map((d, i) => `<button data-a="day" data-v="${i}" class="${i === sel ? 'sel' : ''} ${i === todayIdx ? 'today' : ''}" aria-label="${DAYS[i]}" aria-pressed="${i === sel}"><span>${DAYS_SHORT[i]}</span><span>${Number(d.slice(8, 10))}</span>${S.tasks.some((t) => t.day === i) ? '<i class="dot"></i>' : ''}</button>`).join('')}
@@ -735,7 +795,7 @@ function renderAsk() {
 function renderSheet() {
   const s = ui.sheet;
   if (!s) { $sheet.innerHTML = ''; return; }
-  let body = videoSheet(s) || '';
+  let body = videoSheet(s) || moneySheet(s) || (s.type === 'menu' ? menuSheet() : '');
   if (s.type === 'task') {
     const t = s.id ? S.tasks.find((x) => x.id === s.id) : null;
     const days = s.days;
@@ -850,6 +910,15 @@ document.addEventListener('click', async (ev) => {
   const v = el.dataset.v;
   if (a === 'overlay') { if (ev.target === el && Date.now() - (ui.sheetAt || 0) > 450) closeSheet(); return; }
   switch (a) {
+    case 'menu': openSheet({ type: 'menu' }); break;
+    case 'go': {
+      await flushNote(); await flushVideo();
+      if (ui.sheet) closeSheet();
+      ui.note = null; ui.recap = null; ui.folder = null; ui.vproj = null; ui.vep = null; ui.board = null; ui.mseg = null;
+      if (v === 'settimana' && ui.tab !== 'settimana') ui.day = weekDates().includes(today()) ? romeParts().day : 0;
+      ui.tab = v; render(); scrollTo(0, 0);
+      break;
+    }
     case 'tab': await flushNote(); await flushVideo(); ui.note = null; ui.recap = null; if (v === 'settimana' && ui.tab !== 'settimana') ui.day = weekDates().includes(today()) ? romeParts().day : 0; ui.tab = v; lastTab[sectionOf(v)] = v; render(); scrollTo(0, 0); break;
     case 'section': {
       await flushNote(); await flushVideo();
@@ -976,7 +1045,7 @@ document.addEventListener('click', async (ev) => {
     }
     case 'btext-color': { const f = $sheet.querySelector('form[data-f="btext"]'); if (f) ui.sheet.text = f.text.value; ui.sheet.color = v; renderSheet(); break; }
     case 'btext-del': { const tid = ui.sheet.id; closeSheet(); await deleteText(tid); break; }
-    default: if (!(await videoAction(a, v, el))) await boardAction(a, v, el); break;
+    default: if (!(await videoAction(a, v, el)) && !(await moneyAction(a, v, el))) await boardAction(a, v, el); break;
   }
 });
 
@@ -1014,6 +1083,7 @@ document.addEventListener('submit', async (ev) => {
   if (!kind) return;
   ev.preventDefault();
   if (await videoSubmit(kind, f)) return;
+  if (await moneySubmit(kind, f)) return;
   if (kind === 'login') {
     const email = f.email.value.trim();
     const pw = f.password.value;
@@ -1109,7 +1179,7 @@ document.addEventListener('submit', async (ev) => {
 });
 
 function exportBackup() {
-  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks, folders: S.folders, notes: S.notes, boards: S.boards, vprojects: S.vprojects, episodes: S.episodes, ygoals: S.ygoals };
+  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks, folders: S.folders, notes: S.notes, boards: S.boards, vprojects: S.vprojects, episodes: S.episodes, ygoals: S.ygoals, accounts: S.accounts, moves: S.moves };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1119,6 +1189,7 @@ function exportBackup() {
 }
 
 initBoard({ S, ui, col, ref, db, auth, toast, openSheet, esc, ICON, api });
+initMoney({ S, ui, col, ref, db, toast, openSheet, closeSheet, renderSheet, esc, ICON, render, today, thisMonth, monthName, cap, dateLabel });
 initVideo({ S, ui, col, ref, db, toast, openSheet, closeSheet, esc, ICON, render, scheduleRender });
 
 // ---------------------------------------------------------------- service worker
@@ -1157,7 +1228,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
   if (S.user && hiddenAt && Date.now() - hiddenAt > 30 * 60_000 && !ui.ask && !ui.sheet) {
     // Riaprendo l'app dopo un po': si riparte dalla giornata di oggi.
-    ui.tab = 'oggi'; ui.recap = null; ui.note = null; ui.folder = null; ui.board = null; ui.vproj = null; ui.vep = null; lastTab.giornata = 'oggi';
+    ui.tab = 'home'; ui.recap = null; ui.note = null; ui.folder = null; ui.board = null; ui.vproj = null; ui.vep = null; ui.mseg = null;
     scrollTo(0, 0);
   }
   if (document.visibilityState === 'visible' && S.user) {
