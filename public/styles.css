@@ -312,3 +312,6 @@ input.m-amount { font-family: 'Space Grotesk'; font-size: 26px; font-weight: 700
 .rep-big.pos b { color: var(--green); }
 .rep-big.neg b { color: var(--coral); }
 .setup { gap: 12px; }
+
+.tot-wrap { display: flex; align-items: center; gap: 10px; }
+.eye { border: none; background: rgba(255,255,255,.07); color: var(--amber); width: 40px; height: 40px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex: none; }

@@ -25,6 +25,10 @@ const outCat = (k) => OUT.find((c) => c[0] === k) || OUT[7];
 const inCat = (k) => IN.find((c) => c[0] === k) || IN[3];
 const KINDS = { cash: '💶', bank: '🏦', other: '💳' };
 
+// Occhio: nasconde il totale in alto (la scelta resta salvata sul telefono)
+const hidden = () => localStorage.getItem('wild-hide-money') === '1';
+const EYE = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3 3.9M6.6 6.6C3.7 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M3 3l18 18"/></svg>';
 const fmt = (cents, sign) => {
   const s = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(Math.abs(cents) / 100);
   if (!sign) return cents < 0 ? `−${s}` : s;
@@ -151,8 +155,10 @@ export function viewMoney() {
     <p class="err" id="m-err"></p>
     <button class="btn" type="submit">Salva</button>
   </form>` : `<div class="card amber">
-    <div class="kv" style="align-items:baseline"><span class="eyebrow" style="color:var(--amber)">Totale che hai</span><span class="big" style="font-size:34px">${euro(tot)}</span></div>
-    ${accs.map((a) => `<button class="kv acc-row" data-a="m-acc" data-id="${a.id}"><span>${KINDS[a.kind] || '💳'} ${esc(a.name)}</span><b class="${balance(a) < 0 ? 'neg' : ''}">${euro(balance(a))}</b></button>`).join('')}
+    <div class="kv" style="align-items:baseline"><span class="eyebrow" style="color:var(--amber)">Totale che hai</span>
+      <span class="tot-wrap"><span class="big" style="font-size:34px">${hidden() ? '•••••' : euro(tot)}</span>
+      <button class="eye" data-a="m-eye" aria-label="${hidden() ? 'Mostra i soldi' : 'Nascondi i soldi'}" aria-pressed="${hidden()}">${hidden() ? EYE_OFF : EYE}</button></span></div>
+    ${accs.map((a) => `<button class="kv acc-row" data-a="m-acc" data-id="${a.id}"><span>${KINDS[a.kind] || '💳'} ${esc(a.name)}</span><b class="${!hidden() && balance(a) < 0 ? 'neg' : ''}">${hidden() ? '••••' : euro(balance(a))}</b></button>`).join('')}
     <button class="link-btn" data-a="m-acc-new">+ Aggiungi un conto o una carta</button>
   </div>`}
   <div class="m-actions">
@@ -235,7 +241,7 @@ export function moneySheet(s) {
         <button type="button" data-a="m-kind" data-v="cash" class="${s.kind === 'cash' ? 'on' : ''}">💶 Contanti</button>
         <button type="button" data-a="m-kind" data-v="bank" class="${s.kind === 'bank' ? 'on' : ''}">🏦 Banca</button>
         <button type="button" data-a="m-kind" data-v="other" class="${s.kind === 'other' ? 'on' : ''}">💳 Altro</button></div></div>
-      <div><label class="lbl" for="ma-now">Quanto c’è adesso</label><input class="field m-amount" id="ma-now" name="now" value="${esc(s.now)}" inputmode="decimal" autocomplete="off" placeholder="0,00 €">
+      <div><label class="lbl" for="ma-now">Quanto c’è adesso</label><input class="field m-amount" id="ma-now" name="now" value="${esc(s.now)}" inputmode="decimal" autocomplete="off" placeholder="${s.id && hidden() ? 'Nascosto · lascia vuoto per non cambiarlo' : '0,00 €'}">
         <p class="hint" style="margin-top:6px">Scrivi i soldi che hai davvero ora: Wild da qui in poi li tiene aggiornati con le spese e le entrate.</p></div>
       <p class="err" id="m-err"></p>
       <button class="btn" type="submit">Salva</button>
@@ -261,6 +267,7 @@ export async function moneyAction(a, v, el) {
   const { ui, S } = C;
   switch (a) {
     case 'm-month': { const [y, mo] = ui.mmonth.split('-').map(Number); const d = new Date(Date.UTC(y, mo - 1 + (Number(v) > 0 ? 1 : -1), 1)); ui.mmonth = d.toISOString().slice(0, 7); ui.mseg = null; C.render(); return true; }
+    case 'm-eye': localStorage.setItem('wild-hide-money', hidden() ? '0' : '1'); C.render(); return true;
     case 'm-seg': ui.mseg = ui.mseg === v ? null : v; C.render(); return true;
     case 'm-new': {
       const accs = accounts();
@@ -285,7 +292,7 @@ export async function moneyAction(a, v, el) {
       await deleteDoc(C.ref('moves', id)); C.toast('Eliminato');
       return true;
     }
-    case 'm-acc': { const acc = S.accounts.find((x) => x.id === el.dataset.id); if (acc) C.openSheet({ type: 'macc', id: acc.id, name: acc.name, kind: acc.kind || 'other', now: toInput(balance(acc)) }); return true; }
+    case 'm-acc': { const acc = S.accounts.find((x) => x.id === el.dataset.id); if (acc) C.openSheet({ type: 'macc', id: acc.id, name: acc.name, kind: acc.kind || 'other', now: hidden() ? '' : toInput(balance(acc)) }); return true; }
     case 'm-acc-new': C.openSheet({ type: 'macc', id: null, name: '', kind: 'other', now: '' }); return true;
     case 'm-acc-del': {
       const id = ui.sheet.id; const acc = S.accounts.find((x) => x.id === id); if (!acc) return true;
@@ -347,7 +354,7 @@ export async function moneySubmit(kind, f) {
     C.closeSheet();
     if (s.id) {
       const acc = S.accounts.find((x) => x.id === s.id);
-      const start = (acc.start || 0) + (now - balance(acc));
+      const start = s.now === '' ? (acc.start || 0) : (acc.start || 0) + (now - balance(acc));
       await updateDoc(C.ref('accounts', s.id), { name, kind: s.kind, start });
     } else {
       await setDoc(doc(C.col('accounts')), { name, kind: s.kind, start: now, order: S.accounts.length, createdMs: Date.now() });
