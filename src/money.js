@@ -128,8 +128,8 @@ function report(st, m, isCur) {
       <div><small>Spese</small><b>${euro(st.spent)}</b>${st.wastedSum ? `<span>di cui buttati ${euro(st.wastedSum)}</span>` : ''}</div>
     </div>
     ${leftLine}
-    <div class="kv"><span>Soldi a inizio ${name}</span><b>${euro(t.start)}</b></div>
-    <div class="kv"><span>${isCur ? 'Soldi adesso' : `Soldi a fine ${name}`}</span><b>${euro(t.end)}</b></div>
+    <div class="kv"><span>Soldi a inizio ${name}</span><b>${hidden() ? '••••' : euro(t.start)}</b></div>
+    <div class="kv"><span>${isCur ? 'Soldi adesso' : `Soldi a fine ${name}`}</span><b>${hidden() ? '••••' : euro(t.end)}</b></div>
     <div class="kv" style="border-top:1px solid var(--line);padding-top:10px"><span>${diff >= 0 ? 'Hai in più rispetto a inizio mese' : 'Hai in meno rispetto a inizio mese'}</span><b class="${diff < 0 ? 'neg' : 'pos'}">${fmt(diff, true)}</b></div>
   </div>`;
 }
