@@ -294,3 +294,21 @@ input.m-amount { font-family: 'Space Grotesk'; font-size: 26px; font-weight: 700
 .waste-toggle.on { border-color: rgba(244,152,124,.6); background: rgba(244,152,124,.1); }
 .waste-toggle > span:last-child { display: flex; flex-direction: column; gap: 2px; }
 .waste-toggle small { color: var(--muted); font-size: 12px; }
+
+/* Inizio semplice */
+.home-head h1 { font-size: 34px; }
+.home-list { display: flex; flex-direction: column; gap: 2px; }
+.home-list .home-item { background: none; border: none; border-radius: 14px; padding: 12px 4px; gap: 16px; }
+.home-list .home-item b { font-size: 19px; font-weight: 500; }
+.home-list .home-ic { width: 40px; height: 40px; font-size: 21px; border-radius: 12px; }
+/* Report soldi */
+.report { gap: 12px; }
+.rep-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.rep-grid > div, .rep-big { display: flex; flex-direction: column; gap: 3px; background: rgba(255,255,255,.04); border-radius: 14px; padding: 12px; }
+.rep-grid small, .rep-big small { color: var(--muted); font-size: 13px; }
+.rep-grid b { font-family: 'Space Grotesk'; font-size: 22px; }
+.rep-grid span, .rep-big span { color: var(--muted); font-size: 12px; }
+.rep-big b { font-family: 'Space Grotesk'; font-size: 30px; }
+.rep-big.pos b { color: var(--green); }
+.rep-big.neg b { color: var(--coral); }
+.setup { gap: 12px; }

@@ -14,7 +14,7 @@ import {
   initBoard, viewBoards, viewBoardShell, mountBoard, leaveBoard, syncBoard, boardState, boardAction,
   saveText, deleteText, deleteBoard, createBoard, PEN_COLORS,
 } from './board.js';
-import { initMoney, viewMoney, moneyAction, moneySheet, moneySubmit, seedMoney, monthStats, euro } from './money.js';
+import { initMoney, viewMoney, moneyAction, moneySheet, moneySubmit, seedMoney } from './money.js';
 import { initVideo, viewVideo, videoAction, videoSheet, videoSubmit, flushVideo, typingVideo, growAll } from './video.js';
 
 // ---------------------------------------------------------------- utilità
@@ -339,38 +339,17 @@ const PAGES = [
   ['Creatività', [['note', '📝', 'Note'], ['bacheche', '🖼️', 'Bacheche'], ['video', '🎬', 'Video']]],
 ];
 const pageOf = (tab) => PAGES.flatMap((g) => g[1]).find((x) => x[0] === tab) || ['home', '🏠', 'Wild'];
-function pageInfo(tab) {
-  const p = romeParts();
-  if (tab === 'oggi') {
-    const list = S.tasks.filter((t) => t.day === p.day); const left = list.filter((t) => !t.done).length;
-    return !list.length ? 'Niente in programma' : left ? `Ti ${left === 1 ? 'resta' : 'restano'} ${left} ${left === 1 ? 'cosa' : 'cose'} da fare` : 'Tutto fatto ✓';
-  }
-  if (tab === 'settimana') return 'Programma i 7 giorni';
-  if (tab === 'bonus') return S.bonus.length ? `${S.bonus.length} ${S.bonus.length === 1 ? 'cosa' : 'cose'} in più` : 'Le cose extra, se avanza tempo';
-  if (tab === 'diario') { const d = S.diary[today()]; return d && (d.pos || d.neg || d.extra) ? 'Oggi l’hai già scritto ✓' : 'Com’è andata oggi?'; }
-  if (tab === 'mese') { const g = S.goals.filter((x) => x.month === thisMonth()); return g.length ? `${g.filter((x) => x.done).length} di ${g.length} obiettivi di ${monthName(thisMonth())}` : `Obiettivi di ${monthName(thisMonth())}`; }
-  if (tab === 'anno') { const y = String(ui.year); const g = S.ygoals.filter((x) => x.year === y); return g.length ? `${g.filter((x) => x.done).length} di ${g.length} propositi del ${y}` : `Propositi del ${y}`; }
-  if (tab === 'soldi') { const st = monthStats(thisMonth()); return st.spent ? `Speso a ${monthName(thisMonth())}: ${euro(st.spent)}` : 'Quanto hai e quanto spendi'; }
-  if (tab === 'note') return `${S.notes.length} ${S.notes.length === 1 ? 'nota' : 'note'}`;
-  if (tab === 'bacheche') return S.boards.length ? `${S.boards.length} ${S.boards.length === 1 ? 'bacheca' : 'bacheche'}` : 'Foto, disegni e idee';
-  if (tab === 'video') return S.vprojects.length ? `${S.vprojects.length} ${S.vprojects.length === 1 ? 'idea video' : 'idee video'}` : 'Idee, riprese e script';
-  return '';
-}
 function viewHome() {
-  const p = romeParts();
-  const h = Number(p.hhmm.slice(0, 2));
+  const h = Number(romeParts().hhmm.slice(0, 2));
   const hello = h < 5 ? 'Buonanotte' : h < 13 ? 'Buongiorno' : h < 18 ? 'Buon pomeriggio' : 'Buonasera';
   return `
-  <header class="head">
-    <div><p class="eyebrow">${esc(dateLabel(p.date))}</p><h1>${hello}</h1></div>
+  <header class="head home-head">
+    <h1>${hello}</h1>
     <button class="icon-btn" data-a="settings" aria-label="Impostazioni">${ICON.gear}</button>
   </header>
-  <p class="lead" style="margin-top:-8px;font-size:16px;color:#C9CFDD">Cosa vuoi fare?</p>
-  ${PAGES.map(([g, items]) => `<section class="section home-group">
-    <div class="section-head"><h2>${g.toUpperCase()}</h2></div>
-    ${items.map(([t, emo, label]) => `<button class="home-item" data-a="go" data-v="${t}">
-      <span class="home-ic">${emo}</span><span class="home-tx"><b>${label}</b><small>${esc(pageInfo(t))}</small></span><span class="side">${ICON.right}</span></button>`).join('')}
-  </section>`).join('')}`;
+  <div class="home-list">
+    ${PAGES.flatMap((g) => g[1]).map(([t, emo, label]) => `<button class="home-item" data-a="go" data-v="${t}"><span class="home-ic">${emo}</span><b>${label}</b></button>`).join('')}
+  </div>`;
 }
 function topbar() {
   const [, emo, label] = pageOf(ui.tab);

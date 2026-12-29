@@ -48,15 +48,27 @@ export function balance(acc) {
   }
   return b;
 }
+const effect = (x) => (x.type === 'in' ? x.amount : x.type === 'out' ? -x.amount : 0);
+// Totale a inizio mese e a fine mese (o adesso, se è il mese in corso)
+export function monthTotals(m) {
+  const base = C.S.accounts.reduce((s, a) => s + (a.start || 0), 0);
+  const first = `${m}-01`;
+  const start = base + C.S.moves.filter((x) => (x.date || '') < first).reduce((s, x) => s + effect(x), 0);
+  const end = start + C.S.moves.filter((x) => (x.date || '').slice(0, 7) === m).reduce((s, x) => s + effect(x), 0);
+  return { start, end };
+}
+const needsSetup = () => !C.S.meta?.moneySet && !C.S.moves.length && C.S.accounts.every((a) => !a.start);
 export const totalMoney = () => C.S.accounts.reduce((s, a) => s + balance(a), 0);
 export function monthStats(m) {
   const list = C.S.moves.filter((x) => (x.date || '').slice(0, 7) === m);
   const out = list.filter((x) => x.type === 'out');
   const spent = out.reduce((s, x) => s + x.amount, 0);
-  const income = list.filter((x) => x.type === 'in').reduce((s, x) => s + x.amount, 0);
+  const ins = list.filter((x) => x.type === 'in');
+  const income = ins.reduce((s, x) => s + x.amount, 0);
+  const salary = ins.filter((x) => x.cat === 'stipendio').reduce((s, x) => s + x.amount, 0);
   const wasted = out.filter((x) => x.wasted);
   const byCat = OUT.map((c) => ({ cat: c, sum: out.filter((x) => outCat(x.cat)[0] === c[0]).reduce((s, x) => s + x.amount, 0) })).filter((x) => x.sum > 0).sort((a, b) => b.sum - a.sum);
-  return { list, spent, income, wasted, wastedSum: wasted.reduce((s, x) => s + x.amount, 0), byCat };
+  return { list, spent, income, salary, wasted, wastedSum: wasted.reduce((s, x) => s + x.amount, 0), byCat };
 }
 
 // Conti iniziali: contanti e conto in banca
@@ -93,6 +105,31 @@ function donut(st, sel) {
     <circle cx="100" cy="100" r="${R}" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="${W}"/>${segs}${center}</svg>`;
 }
 
+// ---------------------------------------------------------------- report del mese
+function report(st, m, isCur) {
+  const name = C.monthName(m);
+  const t = monthTotals(m);
+  const left = st.income - st.spent;
+  const diff = t.end - t.start;
+  const pct = st.income ? Math.round((Math.max(left, 0) / st.income) * 100) : 0;
+  const leftLine = !st.income
+    ? `<p class="hint">Non hai segnato entrate a ${name}. Segna lo stipendio con “+ Entrata” per vedere quanto ti rimane.</p>`
+    : left >= 0
+      ? `<div class="rep-big pos"><small>Ti sono rimasti</small><b>${euro(left)}</b><span>${pct}% di quello che è entrato</span></div>`
+      : `<div class="rep-big neg"><small>Hai speso più di quanto è entrato</small><b>${euro(-left)} in più</b><span>Hai usato soldi che avevi da prima</span></div>`;
+  return `<div class="card report">
+    <p class="eyebrow">📊 Report di ${name}</p>
+    <div class="rep-grid">
+      <div><small>${st.salary && st.salary === st.income ? 'Stipendio' : 'Entrate'}</small><b class="pos">${euro(st.income)}</b>${st.salary && st.salary !== st.income ? `<span>di cui stipendio ${euro(st.salary)}</span>` : ''}</div>
+      <div><small>Spese</small><b>${euro(st.spent)}</b>${st.wastedSum ? `<span>di cui buttati ${euro(st.wastedSum)}</span>` : ''}</div>
+    </div>
+    ${leftLine}
+    <div class="kv"><span>Soldi a inizio ${name}</span><b>${euro(t.start)}</b></div>
+    <div class="kv"><span>${isCur ? 'Soldi adesso' : `Soldi a fine ${name}`}</span><b>${euro(t.end)}</b></div>
+    <div class="kv" style="border-top:1px solid var(--line);padding-top:10px"><span>${diff >= 0 ? 'Hai in più rispetto a inizio mese' : 'Hai in meno rispetto a inizio mese'}</span><b class="${diff < 0 ? 'neg' : 'pos'}">${fmt(diff, true)}</b></div>
+  </div>`;
+}
+
 // ---------------------------------------------------------------- pagina
 export function viewMoney() {
   const { esc, ui } = C;
@@ -107,11 +144,17 @@ export function viewMoney() {
   <header class="head">
     <div><p class="eyebrow">I tuoi soldi</p><h1>Soldi</h1></div>
   </header>
-  <div class="card amber">
+  ${needsSetup() ? `<form class="card amber setup" data-f="msetup">
+    <h2 style="margin:0">Per iniziare: quanti soldi hai adesso?</h2>
+    <p class="hint">Scrivi quello che hai oggi. Poi segni solo le spese e le entrate, e Wild tiene il conto da solo.</p>
+    ${accs.map((a) => `<div><label class="lbl" for="su-${a.id}">${KINDS[a.kind] || '💳'} ${esc(a.name)}</label><input class="field m-amount" id="su-${a.id}" name="${a.id}" inputmode="decimal" autocomplete="off" placeholder="0,00 €"></div>`).join('')}
+    <p class="err" id="m-err"></p>
+    <button class="btn" type="submit">Salva</button>
+  </form>` : `<div class="card amber">
     <div class="kv" style="align-items:baseline"><span class="eyebrow" style="color:var(--amber)">Totale che hai</span><span class="big" style="font-size:34px">${euro(tot)}</span></div>
     ${accs.map((a) => `<button class="kv acc-row" data-a="m-acc" data-id="${a.id}"><span>${KINDS[a.kind] || '💳'} ${esc(a.name)}</span><b class="${balance(a) < 0 ? 'neg' : ''}">${euro(balance(a))}</b></button>`).join('')}
     <button class="link-btn" data-a="m-acc-new">+ Aggiungi un conto o una carta</button>
-  </div>
+  </div>`}
   <div class="m-actions">
     <button class="btn m-out" data-a="m-new" data-v="out">− Spesa</button>
     <button class="btn m-in" data-a="m-new" data-v="in">+ Entrata</button>
@@ -124,17 +167,13 @@ export function viewMoney() {
       <button class="icon-btn" data-a="m-month" data-v="1" aria-label="Mese successivo">${C.ICON.right}</button>
     </div>
   </header>
+  ${report(st, m, isCur)}
   ${st.spent ? `<div class="card">
     ${donut(st, ui.mseg)}
     <p class="hint" style="text-align:center;margin-top:-4px">Tocca una parte del grafico o una voce per vederla da sola.</p>
     <div class="legend">${st.byCat.map(({ cat, sum }) => `<button class="leg ${ui.mseg === cat[0] ? 'on' : ''}" data-a="m-seg" data-v="${cat[0]}">
       <i style="background:${cat[3]}"></i><span>${cat[1]} ${esc(cat[2])}</span><b>${euro(sum)}</b><small>${Math.round((sum / st.spent) * 100)}%</small></button>`).join('')}</div>
   </div>` : `<div class="card"><p class="hint" style="text-align:center">Nessuna spesa in ${C.monthName(m)}. Tocca “− Spesa” per segnare la prima.</p></div>`}
-  <div class="card">
-    <div class="kv"><span>Entrate</span><b class="pos">${fmt(st.income, true)}</b></div>
-    <div class="kv"><span>Uscite</span><b>${fmt(-st.spent, true)}</b></div>
-    <div class="kv" style="border-top:1px solid var(--line);padding-top:10px"><span>${st.income - st.spent >= 0 ? 'Ti sono rimasti' : 'Hai speso più di quanto è entrato'}</span><b class="${st.income - st.spent < 0 ? 'neg' : 'pos'}">${fmt(st.income - st.spent, true)}</b></div>
-  </div>
   <div class="card coral">
     <div class="kv" style="align-items:baseline"><span class="eyebrow neg">🗑️ Soldi buttati</span><span class="big" style="font-size:26px;color:var(--text)">${euro(st.wastedSum)}</span></div>
     <p class="hint">${st.wasted.length ? `${st.wasted.length} ${st.wasted.length === 1 ? 'spesa che potevi evitare' : 'spese che potevi evitare'}${st.spent ? ` · ${Math.round((st.wastedSum / st.spent) * 100)}% di tutto quello che hai speso` : ''}.` : 'Quando segni una spesa inutile, attiva “Soldi buttati”: qui vedi quanto ti costano.'}</p>
@@ -283,6 +322,19 @@ export async function moneySubmit(kind, f) {
       C.toast(s.mtype === 'out' ? `Spesa di ${euro(amount)} segnata` : s.mtype === 'in' ? `Entrata di ${euro(amount)} segnata` : 'Soldi spostati');
     }
     if (data.date.slice(0, 7) !== ui.mmonth) { ui.mmonth = data.date.slice(0, 7); C.render(); }
+    return true;
+  }
+  if (kind === 'msetup') {
+    const b = writeBatch(C.db);
+    for (const a of S.accounts) {
+      const v = f.elements[a.id] ? f.elements[a.id].value.trim() : '';
+      const n = v === '' ? 0 : parseAmount(v);
+      if (Number.isNaN(n)) { err('Scrivi una cifra, per esempio 250'); return true; }
+      b.update(C.ref('accounts', a.id), { start: n });
+    }
+    b.set(C.ref('meta', 'state'), { moneySet: true }, { merge: true });
+    await b.commit();
+    C.toast('Fatto! Ora segna spese ed entrate');
     return true;
   }
   if (kind === 'macc') {
