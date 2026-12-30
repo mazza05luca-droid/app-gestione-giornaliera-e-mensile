@@ -102,7 +102,7 @@ const params = new URLSearchParams(location.search);
 const S = {
   user: null,
   loaded: {},
-  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [], boards: [], vprojects: [], episodes: [], ygoals: [], accounts: [], moves: [], jpages: [],
+  tasks: [], bonus: [], diary: {}, goals: [], months: {}, weeks: [], meta: null, folders: [], notes: [], boards: [], vprojects: [], episodes: [], ygoals: [], accounts: [], moves: [], jpages: [], bills: [],
 };
 const ui = {
   tab: ['oggi', 'settimana', 'bonus', 'diario', 'mese', 'note', 'bacheche', 'video', 'anno', 'soldi', 'quaderno'].includes(params.get('tab')) ? params.get('tab') : 'home',
@@ -156,6 +156,7 @@ onAuthStateChanged(auth, (user) => {
   listen('accounts', (rows) => { S.accounts = rows; });
   listen('moves', (rows) => { S.moves = rows; });
   listen('jpages', (rows) => { S.jpages = rows; });
+  listen('bills', (rows) => { S.bills = rows; });
   unsub.push(onSnapshot(ref('meta', 'state'), (snap) => {
     S.meta = snap.exists() ? snap.data() : {};
     S.loaded.meta = true;
@@ -1172,7 +1173,7 @@ document.addEventListener('submit', async (ev) => {
 });
 
 function exportBackup() {
-  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks, folders: S.folders, notes: S.notes, boards: S.boards, vprojects: S.vprojects, episodes: S.episodes, ygoals: S.ygoals, accounts: S.accounts, moves: S.moves, jpages: S.jpages };
+  const data = { app: 'wild', exportedAt: new Date().toISOString(), tasks: S.tasks, bonus: S.bonus, diary: Object.values(S.diary), goals: S.goals, months: Object.values(S.months), weeks: S.weeks, folders: S.folders, notes: S.notes, boards: S.boards, vprojects: S.vprojects, episodes: S.episodes, ygoals: S.ygoals, accounts: S.accounts, moves: S.moves, jpages: S.jpages, bills: S.bills };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);

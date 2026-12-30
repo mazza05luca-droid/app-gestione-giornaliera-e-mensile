@@ -109,6 +109,42 @@ function donut(st, sel) {
     <circle cx="100" cy="100" r="${R}" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="${W}"/>${segs}${center}</svg>`;
 }
 
+// ---------------------------------------------------------------- da pagare
+const bills = () => [...C.S.bills].sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || (a.createdMs || 0) - (b.createdMs || 0));
+const daysTo = (iso) => Math.round((Date.UTC(...iso.split('-').map((n, i) => Number(n) - (i === 1 ? 1 : 0))) - Date.UTC(...C.today().split('-').map((n, i) => Number(n) - (i === 1 ? 1 : 0)))) / 86400000);
+function dueLabel(iso) {
+  if (!iso) return { t: 'Senza scadenza', cls: '' };
+  const d = daysTo(iso);
+  const dm = `${Number(iso.slice(8, 10))} ${C.monthName(iso.slice(0, 7))}`;
+  if (d < 0) return { t: `Scaduto da ${-d} ${d === -1 ? 'giorno' : 'giorni'} (${dm})`, cls: 'late' };
+  if (d === 0) return { t: 'Scade oggi', cls: 'soon' };
+  if (d === 1) return { t: 'Scade domani', cls: 'soon' };
+  if (d <= 7) return { t: `Tra ${d} giorni · ${dm}`, cls: 'soon' };
+  return { t: `Entro il ${dm}`, cls: '' };
+}
+function addMonth(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const nm = new Date(Date.UTC(y, m, Math.min(d, last)));
+  return nm.toISOString().slice(0, 10);
+}
+function billsCard() {
+  const { esc } = C;
+  const list = bills();
+  const tot = list.reduce((s, b) => s + (b.amount || 0), 0);
+  const soon = list.filter((b) => b.due && daysTo(b.due) <= 7);
+  return `<div class="card bills">
+    <div class="kv" style="align-items:baseline"><span class="eyebrow">Da pagare</span>${list.length ? `<b>${euro(tot)}</b>` : ''}</div>
+    ${list.length ? `${soon.length ? `<p class="hint">${soon.length === 1 ? '1 cosa da pagare' : `${soon.length} cose da pagare`} entro una settimana.</p>` : ''}
+      ${list.map((b) => { const l = dueLabel(b.due); return `<div class="bill">
+        <button class="bill-main" data-a="b-edit" data-id="${b.id}"><b>${esc(b.name)}${b.repeat === 'monthly' ? ' <span class="b-rep">ogni mese</span>' : ''}</b><small class="${l.cls}">${esc(l.t)}</small></button>
+        <span class="b-amt">${euro(b.amount)}</span>
+        <button class="b-pay" data-a="b-pay" data-id="${b.id}">Pagato</button></div>`; }).join('')}`
+      : '<p class="hint">Segna qui le cose da pagare, come la rata della macchina o un abbonamento. Quando le paghi tocca “Pagato” e i soldi si scalano da soli.</p>'}
+    <button class="link-btn" data-a="b-new">+ Aggiungi cosa da pagare</button>
+  </div>`;
+}
+
 // ---------------------------------------------------------------- report del mese
 function report(st, m, isCur) {
   const name = C.monthName(m);
@@ -166,6 +202,7 @@ export function viewMoney() {
     <button class="btn m-in" data-a="m-new" data-v="in">+ Entrata</button>
     <button class="btn ghost" data-a="m-new" data-v="move" aria-label="Sposta soldi tra conti">⇄</button>
   </div>
+  ${billsCard()}
   <header class="head" style="margin-top:6px">
     <div><p class="eyebrow">${isCur ? 'Questo mese' : 'Mese'}</p><h2 class="m-month">${C.cap(C.monthName(m))}</h2></div>
     <div class="monthnav">
@@ -232,6 +269,26 @@ export function moneySheet(s) {
       <button class="btn ghost" type="button" data-a="close">Annulla</button>
     </form>`;
   }
+  if (s.type === 'mbill') {
+    const accs = accounts();
+    return `<form class="panel" data-f="mbill">
+      <h2>${s.id ? 'Da pagare' : 'Nuova cosa da pagare'}</h2>
+      <div><label class="lbl" for="b-name">Cosa</label><input class="field" id="b-name" name="name" value="${esc(s.name)}" required maxlength="60" autocomplete="off" placeholder="Es. Rata macchina, Palestra"></div>
+      <div class="row">
+        <div class="grow"><label class="lbl" for="m-amount">Quanto</label><input class="field m-amount" id="m-amount" name="amount" value="${esc(s.amount)}" inputmode="decimal" autocomplete="off" placeholder="0,00 €" required></div>
+        <div style="width:150px"><label class="lbl" for="b-due">Entro il</label><input class="field" id="b-due" name="due" type="date" value="${esc(s.due)}"></div>
+      </div>
+      <button type="button" class="waste-toggle ${s.repeat === 'monthly' ? 'on' : ''}" data-a="b-repeat" aria-pressed="${s.repeat === 'monthly'}">
+        <span class="check square ${s.repeat === 'monthly' ? 'on' : ''}"><span>${C.ICON.check}</span></span>
+        <span><b>Si ripete ogni mese</b><small>Quando la paghi, torna da sola per il mese dopo</small></span></button>
+      <div><span class="lbl">Che spesa è</span><div class="chips">${OUT.map((c) => `<button type="button" data-a="b-pick" data-v="cat:${c[0]}" class="chip ${s.cat === c[0] ? 'on' : ''}">${c[1]} ${esc(c[2])}</button>`).join('')}</div></div>
+      <div><span class="lbl">La pago con</span><div class="chips">${accs.map((a) => `<button type="button" data-a="b-pick" data-v="acc:${a.id}" class="chip ${s.acc === a.id ? 'on' : ''}">${KINDS[a.kind] || '💳'} ${esc(a.name)}</button>`).join('')}</div></div>
+      <p class="err" id="m-err"></p>
+      <button class="btn" type="submit">Salva</button>
+      ${s.id ? '<button class="btn danger" type="button" data-a="b-del">Elimina</button>' : ''}
+      <button class="btn ghost" type="button" data-a="close">Annulla</button>
+    </form>`;
+  }
   if (s.type === 'macc') {
     const used = s.id && C.S.moves.some((x) => x.acc === s.id || x.to === s.id);
     return `<form class="panel" data-f="macc">
@@ -253,7 +310,7 @@ export function moneySheet(s) {
 }
 
 function keepForm() {
-  const f = document.querySelector('form[data-f="mmove"], form[data-f="macc"]');
+  const f = document.querySelector('form[data-f="mmove"], form[data-f="macc"], form[data-f="mbill"]');
   if (!f) return;
   const s = C.ui.sheet;
   if (f.amount) s.amount = f.amount.value;
@@ -261,6 +318,7 @@ function keepForm() {
   if (f.date) s.date = f.date.value;
   if (f.name) s.name = f.name.value;
   if (f.now) s.now = f.now.value;
+  if (f.due) s.due = f.due.value;
 }
 
 export async function moneyAction(a, v, el) {
@@ -305,6 +363,30 @@ export async function moneyAction(a, v, el) {
       await b.commit();
       return true;
     }
+    case 'b-new': {
+      const accs = accounts();
+      const bank = accs.find((x) => x.kind === 'bank') || accs[0];
+      C.openSheet({ type: 'mbill', id: null, name: '', amount: '', due: '', repeat: 'none', cat: 'altro', acc: bank && bank.id });
+      setTimeout(() => { const i = document.getElementById('b-name'); if (i) i.focus(); }, 80);
+      return true;
+    }
+    case 'b-edit': { const b = S.bills.find((x) => x.id === el.dataset.id); if (b) C.openSheet({ type: 'mbill', id: b.id, name: b.name, amount: toInput(b.amount), due: b.due || '', repeat: b.repeat || 'none', cat: b.cat || 'altro', acc: b.acc }); return true; }
+    case 'b-repeat': keepForm(); ui.sheet.repeat = ui.sheet.repeat === 'monthly' ? 'none' : 'monthly'; C.renderSheet(); return true;
+    case 'b-pick': { keepForm(); const [k, val] = v.split(':'); ui.sheet[k] = val; C.renderSheet(); return true; }
+    case 'b-del': { if (!confirm('Eliminare questa cosa da pagare?')) return true; const id = ui.sheet.id; C.closeSheet(); await deleteDoc(C.ref('bills', id)); return true; }
+    case 'b-pay': {
+      const b = S.bills.find((x) => x.id === el.dataset.id); if (!b) return true;
+      const acc = S.accounts.find((x) => x.id === b.acc) || accounts()[0];
+      if (!acc) return true;
+      if (!confirm(`Hai pagato “${b.name}”?\n${euro(b.amount)} verranno scalati da ${acc.name}.`)) return true;
+      const batch = writeBatch(C.db);
+      batch.set(doc(C.col('moves')), { type: 'out', amount: b.amount, acc: acc.id, to: '', cat: b.cat || 'altro', note: b.name, date: C.today(), wasted: false, billId: b.id, createdMs: Date.now(), updatedMs: Date.now(), createdAt: serverTimestamp() });
+      if (b.repeat === 'monthly') batch.update(C.ref('bills', b.id), { due: addMonth(b.due || C.today()) });
+      else batch.delete(C.ref('bills', b.id));
+      await batch.commit();
+      C.toast(b.repeat === 'monthly' ? `Pagato ✓ · torna il ${Number(addMonth(b.due || C.today()).slice(8, 10))} ${C.monthName(addMonth(b.due || C.today()).slice(0, 7))}` : `Pagato ✓ · scalati ${euro(b.amount)}`);
+      return true;
+    }
     default: return false;
   }
 }
@@ -329,6 +411,20 @@ export async function moneySubmit(kind, f) {
       C.toast(s.mtype === 'out' ? `Spesa di ${euro(amount)} segnata` : s.mtype === 'in' ? `Entrata di ${euro(amount)} segnata` : 'Soldi spostati');
     }
     if (data.date.slice(0, 7) !== ui.mmonth) { ui.mmonth = data.date.slice(0, 7); C.render(); }
+    return true;
+  }
+  if (kind === 'mbill') {
+    keepForm();
+    const s = ui.sheet;
+    const name = (s.name || '').trim();
+    const amount = parseAmount(s.amount);
+    if (!name) { err('Scrivi cosa devi pagare'); return true; }
+    if (!(amount > 0)) { err('Scrivi quanto, per esempio 250'); return true; }
+    if (s.repeat === 'monthly' && !s.due) { err('Per ripeterla ogni mese scegli la data'); return true; }
+    const data = { name, amount, due: s.due || '', repeat: s.repeat, cat: s.cat || 'altro', acc: s.acc || '' };
+    C.closeSheet();
+    if (s.id) await updateDoc(C.ref('bills', s.id), data);
+    else await setDoc(doc(C.col('bills')), { ...data, createdMs: Date.now() });
     return true;
   }
   if (kind === 'msetup') {
